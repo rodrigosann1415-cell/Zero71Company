@@ -4,16 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Zero71 Company</title>
-  <link rel="canonical" href="https://rodrigosann1415-cell.github.io/Zero71Company/site/">
+  <link rel="icon" type="image/webp" href="site/assets/logo-zero71.webp">
   <script>
-    const vitrine = new URL("./site/", window.location.href);
+    const target = window.location.protocol === "file:" ? "./site/index.html" : "./site/";
+    const vitrine = new URL(target, window.location.href);
     vitrine.search = window.location.search;
     vitrine.hash = window.location.hash;
     window.location.replace(vitrine.href);
   </script>
-  <noscript><meta http-equiv="refresh" content="0; url=./site/"></noscript>
+  <noscript><meta http-equiv="refresh" content="0; url=./site/index.html"></noscript>
 </head>
 <body>
-  <p><a href="./site/">Abrir a vitrine da Zero71 Company</a></p>
+  <p><a href="./site/index.html">Abrir a vitrine da Zero71 Company</a></p>
 </body>
 </html>

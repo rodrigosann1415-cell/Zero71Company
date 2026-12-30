@@ -13,10 +13,35 @@
 
   const product = (id, index, category, price = null, sale = null, visible = true) => ({
     id, name: photos[index - 1].name, category, price, sale, visible,
-    image: photo(index), description: "Consulte a loja sobre tamanhos e disponibilidade."
+    image: photo(index), video: "", stock: null, showStock: false, description: "Consulte a loja sobre tamanhos e disponibilidade."
   });
 
+  const defaults = {
+    name: "Zero71 Company",
+    instagram: "https://www.instagram.com/zero71companyy_/",
+    whatsapp: "",
+    logo: "assets/logo-zero71.webp",
+    intro: true,
+    theme: "dark",
+    accent: "#daf64c",
+    kicker: "Camisetas, polos e kits",
+    heroTop: "A RUA",
+    heroBottom: "É NOSSA.",
+    heroPhoto: "",
+    heroBack: photo(13),
+    offersTitle: "Ofertas da vitrine",
+    catalogTitle: "Escolha suas peças",
+    editorialTop: "Mais peças",
+    editorialBottom: "no Instagram.",
+    editorialText: "Fale com a Zero71 para confirmar tamanhos, disponibilidade e condições das ofertas.",
+    editorialPhoto: photo(12),
+    editorialDetail: photo(14),
+    footer: "Confirme tamanhos e condições com a loja.",
+    thanksTitle: "Obrigado por escolher a Zero71!",
+    thanksText: "Seu pedido está pronto. Toque em Enviar na conversa para encaminhá-lo à loja."
+  };
   const seed = {
+    store: defaults,
     products: [
       product("preta-branca", 1, "Camisetas", 12000, 8990),
       product("azul-branca", 6, "Camisetas", 12000, 8990),
@@ -40,9 +65,8 @@
 
   const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
   const keys = { catalog: "zero71-catalog-v2", favorites: "zero71-favorites-v1", bag: "zero71-bag-v1", theme: "zero71-theme-v2" };
-  const instagram = "https://www.instagram.com/zero71companyy_/";
-  const featuredProduct = catalog => catalog.products.find(item => item.visible && item.sale !== null)
-    || catalog.products.find(item => item.visible);
+  const featuredProduct = catalog => catalog.products.find(item => item.visible && item.stock !== 0 && item.sale !== null)
+    || catalog.products.find(item => item.visible && item.stock !== 0);
 
   function readLocal(key, fallback = null) {
     try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
@@ -87,13 +111,85 @@
   function validateImage(input) {
     if (typeof input !== "string" || input.length > 210000) throw new Error("A imagem é grande demais. Escolha uma foto menor.");
     const text = input.trim();
-    if (photos.some(photo => photo.path === text)) return text;
+    if (text === defaults.logo || photos.some(photo => photo.path === text)) return text;
     if (/^data:image\/(?:png|webp|jpeg);base64,[a-zA-Z0-9+/=]+$/.test(text)) return text;
     try {
       const url = new URL(text);
       if (url.protocol === "https:" && !url.username && !url.password) return url.href;
     } catch { /* A mensagem abaixo explica os formatos aceitos. */ }
     throw new Error("Escolha uma foto do acervo, envie um arquivo ou informe uma URL HTTPS.");
+  }
+
+  function validateVideo(input) {
+    const text = textField(input ?? "", 700, false);
+    if (!text) return "";
+    if (/^(?:assets\/videos\/|api\/videos\/)[a-zA-Z0-9-][a-zA-Z0-9_-]{0,90}\.(?:mp4|webm)$/i.test(text)) return text;
+    try {
+      const url = new URL(text);
+      if (url.protocol === "https:" && !url.username && !url.password && /\.(?:mp4|webm)$/i.test(url.pathname)) return url.href;
+    } catch { /* A mensagem abaixo explica os formatos. */ }
+    throw new Error("Use um link direto HTTPS para um vídeo MP4 ou WebM, ou envie um arquivo.");
+  }
+
+  function stockValue(input) {
+    if (input === "" || input == null) return null;
+    if (typeof input === "string" && !/^\d+$/.test(input.trim())) throw new Error("Informe uma quantidade inteira de 0 a 99.999.");
+    const result = Number(input);
+    if (!Number.isSafeInteger(result) || result < 0 || result > 99999) throw new Error("Informe uma quantidade inteira de 0 a 99.999.");
+    return result;
+  }
+
+  function contactUrl(input) {
+    if (!input.trim()) return "";
+    try {
+      const url = new URL(input.trim());
+      if (url.protocol === "https:" && !url.username && !url.password && /^(?:www\.)?instagram\.com$/i.test(url.hostname)) {
+        return url.href;
+      }
+    } catch { /* O formato é tratado abaixo. */ }
+    throw new Error("Informe um endereço completo do Instagram, começando com https://.");
+  }
+
+  function whatsappNumber(input) {
+    const text = String(input ?? "").trim();
+    if (!text) return "";
+    if (!/^\+?[0-9\s().-]+$/.test(text)) throw new Error("Informe o WhatsApp com DDI, DDD e número.");
+    let digits = text.replace(/\D/g, "");
+    if (!text.startsWith("+") && /^\d{10,11}$/.test(digits)) digits = `55${digits}`;
+    if (!/^[1-9]\d{7,14}$/.test(digits) || (digits.startsWith("55") && !/^55[1-9]\d{9,10}$/.test(digits))) {
+      throw new Error("Informe o WhatsApp com DDI, DDD e número. Exemplo de formato: +55 (71) 9XXXX-XXXX.");
+    }
+    return digits;
+  }
+
+  function validateStore(input) {
+    const store = { ...defaults, ...input };
+    if (!/^#[0-9a-f]{6}$/i.test(store.accent)) throw new Error("Escolha uma cor de destaque válida.");
+    if (!["dark", "light"].includes(store.theme)) throw new Error("Escolha o tema inicial.");
+    return {
+      name: textField(store.name, 55),
+      instagram: contactUrl(textField(store.instagram, 220, false)),
+      whatsapp: whatsappNumber(store.whatsapp),
+      logo: validateImage(store.logo),
+      intro: store.intro !== false,
+      theme: store.theme,
+      accent: store.accent.toLowerCase(),
+      kicker: textField(store.kicker, 60, false),
+      heroTop: textField(store.heroTop, 32),
+      heroBottom: textField(store.heroBottom, 32, false),
+      heroPhoto: store.heroPhoto ? validateImage(store.heroPhoto) : "",
+      heroBack: validateImage(store.heroBack),
+      offersTitle: textField(store.offersTitle, 64),
+      catalogTitle: textField(store.catalogTitle, 64),
+      editorialTop: textField(store.editorialTop, 72),
+      editorialBottom: textField(store.editorialBottom, 72, false),
+      editorialText: textField(store.editorialText, 320, false),
+      editorialPhoto: validateImage(store.editorialPhoto),
+      editorialDetail: validateImage(store.editorialDetail),
+      footer: textField(store.footer, 180, false),
+      thanksTitle: textField(store.thanksTitle, 72),
+      thanksText: textField(store.thanksText, 300)
+    };
   }
 
   function validate(catalog) {
@@ -109,8 +205,8 @@
       if (sale !== null && (price === null || sale >= price)) throw new Error("O preço promocional deve ser menor que o preço normal.");
       return {
         id: item.id, name: textField(item.name, 75), category: textField(item.category, 32),
-        description: textField(item.description, 450, false), image: validateImage(item.image),
-        visible: item.visible === true, price, sale
+        description: textField(item.description, 450, false), image: validateImage(item.image), video: validateVideo(item.video),
+        visible: item.visible === true, price, sale, stock: stockValue(item.stock), showStock: item.showStock === true
       };
     });
     const source = catalog.combo;
@@ -121,7 +217,7 @@
       if (!combo.products.some(id => products.find(item => item.id === id && item.visible))) throw new Error("Selecione ao menos uma peça visível para o combo.");
       if (products.some(item => included.includes(item.id) && item.sale !== null)) throw new Error("Use a oferta individual ou o combo em cada peça.");
     }
-    const result = { products, combo };
+    const result = { store: validateStore(catalog.store), products, combo };
     if (JSON.stringify(result).length > 740000) throw new Error("O catálogo ultrapassou o limite de imagens enviadas. Use fotos menores ou links HTTPS.");
     return result;
   }
@@ -133,6 +229,11 @@
   function itemPrice(product, catalog) {
     if (inCombo(product, catalog)) return catalog.combo.unit;
     return product.sale ?? product.price;
+  }
+
+  function stockRemaining(product, entries) {
+    if (product.stock == null) return Infinity;
+    return product.stock - entries.reduce((sum, entry) => sum + (entry.id === product.id ? entry.quantity : 0), 0);
   }
 
   function quote(entries, catalog) {
@@ -152,14 +253,31 @@
     }
     const pairs = Math.floor(comboQuantity / 2);
     const discount = pairs ? pairs * (2 * catalog.combo.unit - catalog.combo.pair) : 0;
-    return { rows, pairs, discount, total: knownSubtotal - discount, unpricedQuantity };
+    const stockConflicts = rows.filter(row => stockRemaining(row.product, rows) < 0);
+    return { rows, pairs, discount, total: knownSubtotal - discount, unpricedQuantity, stockConflicts };
+  }
+
+  function orderMessage(summary, store, photoLink) {
+    const lines = summary.rows.map(row => {
+      const link = photoLink(row.product);
+      return [
+        `• ${row.quantity} × ${row.product.name}`,
+        `  Tamanho: ${row.size || "A confirmar"}`,
+        `  Valor: ${row.unit === null ? "Sob consulta" : `${value(row.unit)} un. | ${value(row.unit * row.quantity)} na linha`}`,
+        link ? `  Foto: ${link}` : ""
+      ].filter(Boolean).join("\n");
+    });
+    if (summary.discount) lines.push(`Desconto do combo: − ${value(summary.discount)}`);
+    if (summary.total) lines.push(`${summary.unpricedQuantity ? "Subtotal dos itens com preço" : "Total dos produtos"}: ${value(summary.total)}`);
+    if (summary.unpricedQuantity) lines.push("Há itens com valor sob consulta.");
+    return [`Olá, ${store.name}! Gostaria de enviar meu pedido:`, ...lines, "Podem confirmar a disponibilidade e combinar a entrega e o pagamento?"].join("\n");
   }
 
   const assetAttributes = 'width="690" height="1000" decoding="async"';
   const theme = readLocal(keys.theme, "dark") === "light" ? "light" : "dark";
   if (typeof document !== "undefined") document.documentElement.dataset.theme = theme;
   globalThis.Zero71 = {
-    seed, photos, keys, instagram, featuredProduct, assetAttributes, readLocal, writeLocal,
-    value, normalize, escape, parseMoney, validate, inCombo, itemPrice, quote
+    seed, defaults, photos, keys, featuredProduct, assetAttributes, readLocal, writeLocal,
+    value, normalize, escape, parseMoney, validate, validateImage, validateVideo, stockValue, stockRemaining, whatsappNumber, inCombo, itemPrice, quote, orderMessage
   };
 })();

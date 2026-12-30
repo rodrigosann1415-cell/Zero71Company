@@ -15,6 +15,25 @@ const DB = {
   }
 };
 
+const videos = new Map();
+const BUCKET = {
+  async put(key, bytes) { videos.set(key, bytes.slice()); },
+  async head(key) {
+    const bytes = videos.get(key);
+    return bytes ? { size: bytes.length } : null;
+  },
+  async get(key, options = {}) {
+    const bytes = videos.get(key);
+    if (!bytes) return null;
+    const match = /^bytes=(\d*)-(\d*)$/.exec(options.range?.get("range") ?? "");
+    if (!match) return { size: bytes.length, body: bytes };
+    const offset = match[1] ? Number(match[1]) : Math.max(0, bytes.length - Number(match[2]));
+    const last = match[1] && match[2] ? Math.min(Number(match[2]), bytes.length - 1) : bytes.length - 1;
+    if (offset > last || offset >= bytes.length) throw new Error("Range not satisfiable (10039)");
+    return { size: bytes.length, range: { offset, length: last - offset + 1 }, body: bytes.slice(offset, last + 1) };
+  }
+};
+
 const portArg = process.argv.findIndex(value => value === "--port");
 const port = Number((portArg >= 0 ? process.argv[portArg + 1] : null) || env.PORT || 4173);
 const host = "127.0.0.1";
@@ -31,7 +50,7 @@ const server = createServer(async (incoming, outgoing) => {
   const options = { method, headers };
   if (method !== "GET" && method !== "HEAD") Object.assign(options, { body: Readable.toWeb(incoming), duplex: "half" });
   try {
-    const response = await worker.fetch(new Request(`http://${incoming.headers.host}${incoming.url}`, options), { DB, ADMIN_EMAIL: "preview@example.invalid" });
+    const response = await worker.fetch(new Request(`http://${incoming.headers.host}${incoming.url}`, options), { DB, BUCKET, ADMIN_EMAIL: "preview@example.invalid" });
     outgoing.writeHead(response.status, Object.fromEntries(response.headers));
     if (!response.body) outgoing.end();
     else Readable.fromWeb(response.body).pipe(outgoing);

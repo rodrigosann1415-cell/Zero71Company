@@ -2,16 +2,16 @@
 
 (() => {
   const Z = Zero71;
-  const shop = ZeroShop;
-  const dialog = document.querySelector("#admin-dialog");
+  const shop = ZeroData;
+  const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
   const body = document.querySelector("#admin-body");
   let view = "products";
   let selected = "";
   let draft;
   let snapshot;
-  let opener;
   let busy = false;
-  let uploadedImage = "";
+  const uploads = new Map();
+  let pendingVideo;
 
   const esc = Z.escape;
   const amount = cents => cents === null ? "" : (cents / 100).toFixed(2).replace(".", ",");
@@ -26,12 +26,13 @@
     const stockImage = Z.photos.some(photo => photo.path === product.image);
     const external = !stockImage && product.image.startsWith("https://") ? product.image : "";
     const image = product.image || Z.photos[0].path;
+    const position = draft.products.findIndex(item => item.id === product.id);
     const list = draft.products.map(item => `<button type="button" data-admin-product="${esc(item.id)}" aria-pressed="${pressed(item.id === selected)}">
-      <img src="${esc(item.image)}" alt="" loading="lazy"><span><strong>${esc(item.name)}</strong><small>${item.visible ? offerValue(item, draft) : "Oculta na vitrine"}</small></span>
+      <img src="${esc(item.image)}" alt="" loading="lazy"><span><strong>${esc(item.name)}</strong><small>${item.visible ? offerValue(item, draft) : "Oculta na vitrine"}</small><small>${item.stock === null ? "Estoque sem limite cadastrado" : `Estoque: ${item.stock}`}</small></span>
     </button>`).join("");
     return `<div class="admin-layout">
       <aside class="admin-sidebar" aria-label="Peças cadastradas">
-        <button class="button button-outline" type="button" data-new>${shop.icon("plus")} Nova peça</button>
+        <button class="button button-outline" type="button" data-new>${icon("plus")} Nova peça</button>
         <div class="admin-list">${list || '<p class="empty-state">Nenhuma peça cadastrada.</p>'}</div>
       </aside>
       <form class="admin-fields" data-editor="product">
@@ -45,7 +46,13 @@
           <label>Preço normal em R$<input name="price" value="${amount(product.price)}" inputmode="decimal" placeholder="120,00"></label>
           <label>Preço promocional em R$<input name="sale" value="${amount(product.sale)}" inputmode="decimal" placeholder="89,90"></label>
         </div>
-        <p class="admin-note">Deixe ambos os preços vazios para exibir “Sob consulta”. O preço do combo é definido na aba de promoções.</p>
+        <p class="admin-note">Deixe os dois valores vazios para exibir “Sob consulta”.</p>
+        <div class="admin-columns">
+          <label>Quantidade em estoque<input name="quantity" type="number" value="${product.stock ?? ""}" min="0" max="99999" step="1" placeholder="Sem limite cadastrado"></label>
+          <label>Posição na vitrine<input name="position" type="number" value="${position < 0 ? 1 : position + 1}" min="1" max="${Math.max(1, draft.products.length + (position < 0 ? 1 : 0))}" step="1"></label>
+        </div>
+        <label class="check-field"><input type="checkbox" name="showStock" ${product.showStock ? "checked" : ""}> Mostrar quantidade na vitrine</label>
+        <p class="admin-note">Deixe a quantidade vazia para vender sob disponibilidade. Zero impede novas inclusões na sacola. Atualize após confirmar a venda.</p>
         <label>Descrição<textarea name="description" maxlength="450" rows="2">${esc(product.description)}</textarea></label>
         <div class="admin-image-field">
           <img class="admin-thumb" src="${esc(image)}" alt="Prévia da foto">
@@ -57,6 +64,14 @@
           <label>URL de outra foto<input name="url" type="url" value="${esc(external)}" placeholder="https://…"></label>
           <label>Enviar foto do dispositivo<input name="upload" type="file" accept="image/jpeg,image/png,image/webp"></label>
         </div>
+        <fieldset class="admin-photo-group admin-video-group">
+          <legend>Vídeo do produto (opcional)</legend>
+          <label>Link do vídeo<input name="video" value="${esc(product.video || "")}" maxlength="700" placeholder="https://.../video.mp4"></label>
+          <label>Selecionar arquivo de vídeo<input type="file" name="videoFile" accept=".mp4,.webm,video/mp4,video/webm"></label>
+          ${snapshot.mode === "local" ? '<p class="admin-note">No GitHub Pages, você também pode colocar o arquivo na pasta <code>site/assets/videos</code> e informar o caminho <code>assets/videos/nome.mp4</code>.</p>' : '<p class="admin-note">MP4 ou WebM de até 24 MB. O vídeo aparece junto às fotos no detalhe do produto.</p>'}
+          <button type="button" class="button button-outline" data-download-video hidden>Baixar vídeo para publicar</button>
+          <video class="admin-video-preview" controls playsinline preload="metadata" ${product.video ? `src="${esc(product.video)}"` : "hidden"} aria-label="Prévia do vídeo da peça"></video>
+        </fieldset>
         <label class="check-field"><input type="checkbox" name="visible" ${product.visible ? "checked" : ""}> Mostrar na vitrine</label>
         <div class="admin-actions">
           <button class="button button-accent" type="submit">Salvar peça</button>
@@ -87,7 +102,7 @@
   }
 
   function status(text, error = false) {
-    const output = body.querySelector(".admin-status");
+    const output = document.querySelector("#admin-status");
     if (!output) return;
     output.textContent = text;
     output.dataset.error = String(error);
@@ -95,54 +110,149 @@
 
   function selectedItem() {
     return draft.products.find(item => item.id === selected) ||
-      { id: "", name: "", category: "", price: null, sale: null, description: "", image: "", visible: true };
+      { id: "", name: "", category: "", price: null, sale: null, description: "", image: "", visible: true, stock: null, showStock: false, video: "" };
+  }
+
+  const tabs = [
+    ["products", "Produtos e estoque"], ["combo", "Promoções"],
+    ["categories", "Categorias"], ["store", "Loja e WhatsApp"]
+  ];
+
+  function storeInput(key, label, options = "") {
+    return `<label>${label}<input name="${key}" value="${esc(draft.store[key])}" ${options}></label>`;
+  }
+
+  function imageEditor(key, label, allowAutomatic = false) {
+    const image = draft.store[key];
+    const url = image.startsWith("https://") ? image : "";
+    const images = key === "logo" ? [{ name: "Logo original da Zero71", path: Z.defaults.logo }] : Z.photos;
+    return `<fieldset class="admin-photo-group" data-store-image="${key}">
+      <legend>${label}</legend>
+      <div class="admin-image-field"><img class="admin-thumb" src="${esc(image || Z.defaults.logo)}" alt="">
+        <label>Imagem do acervo<select name="${key}-asset"><option value="">Manter a imagem atual</option>
+          ${allowAutomatic ? '<option value="@auto">Usar foto da peça em destaque</option>' : ""}
+          ${images.map(photo => `<option value="${photo.path}" ${photo.path === image ? "selected" : ""}>${esc(photo.name)}</option>`).join("")}
+        </select></label></div>
+      <div class="admin-columns">
+        <label>URL de imagem HTTPS<input name="${key}-url" type="url" value="${esc(url)}" placeholder="https://…"></label>
+        <label>Enviar imagem<input name="${key}-upload" type="file" accept="image/jpeg,image/png,image/webp"></label>
+      </div>
+    </fieldset>`;
+  }
+
+  function storeEditor() {
+    const store = draft.store;
+    return `<form class="admin-fields" data-editor="store">
+      <details class="admin-section" open><summary>Identidade e contatos</summary>
+        <div class="admin-columns">
+          ${storeInput("name", "Nome da loja", "maxlength=55 required")}
+          ${storeInput("whatsapp", "WhatsApp da loja", 'type=tel maxlength=28 placeholder="+55 (71) 9XXXX-XXXX"')}
+          ${storeInput("instagram", "Endereço do Instagram", 'type=url maxlength=220 placeholder="https://www.instagram.com/sua-loja/"')}
+          ${storeInput("footer", "Texto do rodapé", "maxlength=180")}
+        </div>
+        <p class="admin-note">O WhatsApp recebe o pedido preenchido. O cliente revisa e envia na conversa.</p>
+        ${imageEditor("logo", "Logo da loja")}
+      </details>
+      <details class="admin-section"><summary>Capa, cores e apresentação</summary>
+        <div class="admin-columns">
+          ${storeInput("accent", "Cor de destaque", "type=color")}
+          <label>Tema inicial<select name="theme"><option value="dark" ${store.theme === "dark" ? "selected" : ""}>Noite</option><option value="light" ${store.theme === "light" ? "selected" : ""}>Dia</option></select></label>
+          ${storeInput("kicker", "Texto curto da capa", "maxlength=60")}
+          ${storeInput("heroTop", "Título da capa, primeira linha", "maxlength=32 required")}
+          ${storeInput("heroBottom", "Título da capa, segunda linha", "maxlength=32")}
+          ${storeInput("offersTitle", "Título das ofertas", "maxlength=64 required")}
+          ${storeInput("catalogTitle", "Título do catálogo", "maxlength=64 required")}
+        </div>
+        <label class="check-field"><input name="intro" type="checkbox" ${store.intro ? "checked" : ""}> Mostrar abertura com a logo</label>
+        ${imageEditor("heroPhoto", "Foto principal da capa", true)}
+        ${imageEditor("heroBack", "Segunda foto da capa")}
+      </details>
+      <details class="admin-section"><summary>Seção de divulgação</summary>
+        <div class="admin-columns">
+          ${storeInput("editorialTop", "Título, primeira linha", "maxlength=72 required")}
+          ${storeInput("editorialBottom", "Título, segunda linha", "maxlength=72")}
+        </div>
+        <label>Descrição<textarea name="editorialText" rows="3" maxlength="320">${esc(store.editorialText)}</textarea></label>
+        ${imageEditor("editorialPhoto", "Foto de divulgação")}
+        ${imageEditor("editorialDetail", "Segunda foto de divulgação")}
+      </details>
+      <details class="admin-section"><summary>Agradecimento do pedido</summary>
+        ${storeInput("thanksTitle", "Título do agradecimento", "maxlength=72 required")}
+        <label>Mensagem<textarea name="thanksText" required rows="3" maxlength="300">${esc(store.thanksText)}</textarea></label>
+      </details>
+      <div class="admin-actions"><button class="button button-accent" type="submit">Salvar configurações da loja</button></div>
+    </form>`;
+  }
+
+  function categoryEditor() {
+    const categories = [...new Set(draft.products.map(product => product.category))];
+    if (!categories.length) return '<p class="empty-state">Cadastre uma peça para criar sua primeira categoria.</p>';
+    return `<div class="admin-categories">${categories.map(category => `<form class="admin-category" data-editor="category">
+      <input type="hidden" name="original" value="${esc(category)}">
+      <label>Categoria ${esc(category)}<input name="rename" value="${esc(category)}" required maxlength="32"></label>
+      <p class="admin-note">${draft.products.filter(product => product.category === category).length} peça(s) cadastrada(s)</p>
+      <button class="button button-outline" type="submit">Renomear categoria</button>
+    </form>`).join("")}</div><p class="admin-note">Para criar uma categoria, use um novo nome no cadastro da peça.</p>`;
   }
 
   function render(message = "") {
-    uploadedImage = "";
+    uploads.clear();
+    clearVideo();
     if (!snapshot.adminAllowed) {
-      const localError = snapshot.mode === "unavailable";
-      body.innerHTML = `<p class="empty-state">${localError ? "O painel não conseguiu carregar o catálogo. Reabra para tentar novamente." : "O painel está disponível para o responsável pela loja."}</p>`;
+      body.innerHTML = `<p class="empty-state">${snapshot.mode === "unavailable" ? "O painel não conseguiu carregar o catálogo. Recarregue para tentar novamente." : "O painel está disponível para o responsável pela loja."}</p>`;
       return;
     }
+    const local = snapshot.mode === "local";
+    const show = view === "products" ? productEditor(selectedItem()) : view === "combo" ? comboEditor() : view === "categories" ? categoryEditor() : storeEditor();
+    document.querySelector("#admin-brand").textContent = draft.store.name;
+    document.querySelector("#admin-brand-logo").src = draft.store.logo;
+    document.querySelector("#admin-visit").href = local ? "index.html?prever=1" : "index.html";
     body.innerHTML = `
-      <p class="admin-note">${snapshot.mode === "local" ? "Modo local. As alterações ficam neste navegador." : "As alterações salvas atualizam a vitrine online."}</p>
-      <div class="admin-tabs" aria-label="Seções do painel">
-        <button class="filter" type="button" data-admin-tab="products" aria-pressed="${pressed(view === "products")}">Peças e preços</button>
-        <button class="filter" type="button" data-admin-tab="combo" aria-pressed="${pressed(view === "combo")}">Promoção de combo</button>
+      <div class="admin-metrics">
+        <div><strong>${draft.products.length}</strong><span>Peças cadastradas</span></div>
+        <div><strong>${draft.products.filter(item => item.visible).length}</strong><span>Peças na vitrine</span></div>
+        <div><strong>${draft.products.filter(item => item.stock === 0).length}</strong><span>Peças sem estoque</span></div>
       </div>
-      ${view === "products" ? productEditor(selectedItem()) : comboEditor()}
-      <p class="admin-status" role="status"></p>`;
+      <div class="admin-publish">
+        <p class="admin-note">${local ? "No GitHub Pages, salve as alterações, baixe o catálogo e publique o arquivo na pasta site do repositório." : "As alterações salvas atualizam a vitrine online."}</p>
+        ${local ? '<button class="button button-outline" type="button" data-export>Baixar catálogo salvo</button>' : ""}
+      </div>
+      <div class="admin-tabs" aria-label="Seções do painel">
+        ${tabs.map(([id, title]) => `<button class="filter" type="button" data-admin-tab="${id}" aria-pressed="${pressed(view === id)}">${title}</button>`).join("")}
+      </div>
+      ${show}`;
     status(message);
   }
 
-  async function openPanel(trigger) {
-    if (dialog.open) return;
-    opener = trigger;
-    body.innerHTML = '<p>Carregando o catálogo…</p>';
-    dialog.showModal();
+  async function start() {
     await shop.ready;
-    if (shop.snapshot().mode === "online" || shop.snapshot().mode === "unavailable") await shop.refresh();
-    if (!dialog.open) return;
-    snapshot = shop.snapshot();
+    snapshot = shop.snapshot(true);
     draft = structuredClone(snapshot.catalog);
     selected = draft.products[0]?.id || "";
-    view = "products";
     render();
   }
 
-  async function save(next, message) {
+  async function save(next, message, videoItem) {
     const controls = [...body.querySelectorAll("button, input, select, textarea")].filter(element => !element.disabled);
     controls.forEach(control => { control.disabled = true; });
     busy = true;
-    status("Salvando na vitrine…");
+    status("Salvando alterações…");
     try {
-      const result = await shop.publish(next, snapshot.revision);
-      snapshot = { ...snapshot, ...result };
+      if (videoItem && pendingVideo && snapshot.mode === "online") {
+        status("Enviando o vídeo da peça…");
+        videoItem.video = await shop.uploadVideo(pendingVideo.file, pendingVideo.type);
+        const field = body.querySelector('[name="video"]');
+        if (field) field.value = videoItem.video;
+        clearVideo();
+      }
+      snapshot = await shop.publish(next, snapshot.revision);
       draft = structuredClone(snapshot.catalog);
-      if (dialog.open) render(message);
+      if (!draft.products.some(item => item.id === selected)) selected = draft.products[0]?.id || "";
+      render(message);
+      return true;
     } catch (error) {
-      if (dialog.open) status(error.message || "Não foi possível salvar.", true);
+      status(error.message || "Não foi possível salvar.", true);
+      return false;
     } finally {
       controls.forEach(control => { control.disabled = false; });
       busy = false;
@@ -155,7 +265,7 @@
   }
 
   function chooseImage(form) {
-    return uploadedImage || form.get("url").trim() || form.get("stock") || selectedItem().image;
+    return uploads.get("product") || form.get("url").trim() || form.get("stock") || selectedItem().image;
   }
 
   async function fileImage(file) {
@@ -178,16 +288,75 @@
     }
   }
 
-  document.addEventListener("click", event => {
-    const link = event.target.closest("[data-admin-link]");
-    if (!link) return;
-    event.preventDefault();
-    openPanel(link);
-  });
+  function clearVideo() {
+    if (pendingVideo) URL.revokeObjectURL(pendingVideo.preview);
+    pendingVideo = null;
+  }
+
+  function chooseVideo(input) {
+    const form = input.form;
+    const player = form.querySelector(".admin-video-preview");
+    const downloader = form.querySelector("[data-download-video]");
+    clearVideo();
+    downloader.hidden = true;
+    if (input.name === "video") {
+      form.elements.videoFile.value = "";
+      try {
+        const source = Z.validateVideo(input.value);
+        player.hidden = !source;
+        if (source) player.src = source;
+        else player.removeAttribute("src");
+      } catch (error) {
+        status(error.message, true);
+      }
+      return;
+    }
+    const file = input.files[0];
+    if (!file) return;
+    const ext = file.name.split(".").at(-1).toLowerCase();
+    if (!["mp4", "webm"].includes(ext) || file.size > 24_000_000 || !file.size) {
+      input.value = "";
+      status("Escolha um vídeo MP4 ou WebM de até 24 MB.", true);
+      return;
+    }
+    const preview = URL.createObjectURL(file);
+    pendingVideo = { file, type: `video/${ext}`, name: `video-${makeId().replace(/^peca-/, "")}.${ext}`, preview, downloaded: false };
+    player.src = preview;
+    player.hidden = false;
+    if (snapshot.mode === "local") {
+      form.elements.video.value = `assets/videos/${pendingVideo.name}`;
+      downloader.hidden = false;
+      status("Baixe o vídeo para adicioná-lo à pasta site/assets/videos no GitHub.");
+    } else {
+      form.elements.video.value = "";
+      status("O vídeo será enviado ao salvar a peça.");
+    }
+  }
 
   body.addEventListener("click", event => {
     const action = event.target.closest("button");
     if (!action || busy) return;
+    if (action.hasAttribute("data-download-video") && pendingVideo) {
+      const link = document.createElement("a");
+      link.href = pendingVideo.preview;
+      link.download = pendingVideo.name;
+      link.click();
+      pendingVideo.downloaded = true;
+      status("Vídeo baixado. Envie-o à pasta site/assets/videos e publique o catálogo salvo.");
+      return;
+    }
+    if (action.hasAttribute("data-export")) {
+      const saved = Z.validate(draft);
+      const file = new Blob([JSON.stringify(saved, null, 2) + "\n"], { type: "application/json" });
+      const url = URL.createObjectURL(file);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "catalogo-publico.json";
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      status("Catálogo baixado. Publique o arquivo catalogo-publico.json na pasta site para atualizar a vitrine.");
+      return;
+    }
     if (action.dataset.adminTab) {
       view = action.dataset.adminTab;
       render();
@@ -209,51 +378,72 @@
       const next = structuredClone(draft);
       next.products = next.products.filter(product => product.id !== item.id);
       next.combo.products = next.combo.products.filter(id => id !== item.id);
-      save(next, "Peça excluída.").then(() => {
-        if (!draft.products.some(product => product.id === selected)) {
-          selected = draft.products[0]?.id || "";
-          if (dialog.open) render("Peça excluída.");
-        }
-      });
+      save(next, "Peça excluída.");
     }
   });
 
   body.addEventListener("change", async event => {
     const input = event.target;
-    if (!["stock", "url", "upload"].includes(input.name)) return;
+    if (["video", "videoFile"].includes(input.name)) {
+      chooseVideo(input);
+      return;
+    }
+    const fieldset = input.closest("[data-store-image]");
+    const key = fieldset?.dataset.storeImage || "product";
+    const fields = fieldset ? { stock: `${key}-asset`, url: `${key}-url`, upload: `${key}-upload` } :
+      { stock: "stock", url: "url", upload: "upload" };
+    if (!Object.values(fields).includes(input.name)) return;
     const editor = input.form;
-    if (input.name === "stock") {
-      uploadedImage = "";
-      editor.elements.url.value = "";
-      editor.elements.upload.value = "";
+    const options = editor.elements[fields.stock];
+    const url = editor.elements[fields.url];
+    const upload = editor.elements[fields.upload];
+    if (input.name === fields.stock) {
+      uploads.delete(key);
+      url.value = "";
+      upload.value = "";
     }
-    if (input.name === "url") {
-      uploadedImage = "";
-      editor.elements.upload.value = "";
-      if (input.value.trim()) editor.elements.stock.value = "";
+    if (input.name === fields.url) {
+      uploads.delete(key);
+      upload.value = "";
+      if (input.value.trim()) options.value = "";
     }
-    if (input.name === "upload" && input.files.length) {
+    if (input.name === fields.upload && input.files.length) {
       const submit = editor.querySelector('button[type="submit"]');
       submit.disabled = true;
       try {
-        const processed = await fileImage(input.files[0]);
-        if (!editor.isConnected) return;
-        uploadedImage = processed;
-        editor.elements.url.value = "";
-        editor.elements.stock.value = "";
-        status("Foto pronta para salvar.");
+        const file = input.files[0];
+        const processed = await fileImage(file);
+        if (!editor.isConnected || input.files[0] !== file) return;
+        uploads.set(key, processed);
+        url.value = "";
+        options.value = "";
+        status("Imagem pronta para salvar.");
       } catch (error) {
         if (!editor.isConnected) return;
-        uploadedImage = "";
-        input.value = "";
+        uploads.delete(key);
+        upload.value = "";
         status(error.message, true);
       } finally { submit.disabled = false; }
     }
-    const image = uploadedImage || editor.elements.url.value.trim() || editor.elements.stock.value || selectedItem().image;
-    if (image.startsWith("assets/") || image.startsWith("https://") || image.startsWith("data:image/")) {
-      editor.querySelector(".admin-thumb").src = image;
-    }
+    const prior = fieldset ? draft.store[key] : selectedItem().image;
+    const image = uploads.get(key) || url.value.trim() || (options.value === "@auto" ? Z.defaults.logo : options.value) || prior;
+    if (/^(assets\/|https:\/\/|data:image\/)/.test(image)) (fieldset || editor).querySelector(".admin-thumb").src = image;
   });
+
+  function storeFrom(form) {
+    const store = { ...draft.store };
+    for (const [key, stored] of Object.entries(store)) {
+      const field = form.get(key);
+      if (key === "intro") store.intro = form.has(key);
+      else if (field !== null) store[key] = field;
+      else if (form.has(`${key}-asset`)) {
+        const asset = form.get(`${key}-asset`);
+        const url = form.get(`${key}-url`).trim();
+        store[key] = uploads.get(key) || url || (asset === "@auto" ? "" : asset || stored);
+      }
+    }
+    return store;
+  }
 
   body.addEventListener("submit", async event => {
     const editor = event.target.dataset.editor;
@@ -263,6 +453,18 @@
     const form = new FormData(event.target);
     const next = structuredClone(draft);
     try {
+      if (editor === "store") {
+        next.store = storeFrom(form);
+        await save(next, "Configurações da loja salvas.");
+        return;
+      }
+      if (editor === "category") {
+        for (const product of next.products) {
+          if (product.category === form.get("original")) product.category = form.get("rename");
+        }
+        await save(next, "Categoria atualizada.");
+        return;
+      }
       if (editor === "combo") {
         next.combo = {
           enabled: form.has("enabled"), unit: Z.parseMoney(form.get("unit")), pair: Z.parseMoney(form.get("pair")),
@@ -271,32 +473,26 @@
         await save(next, "Promoção atualizada.");
         return;
       }
+      if (pendingVideo && snapshot.mode === "local" && !pendingVideo.downloaded) {
+        throw new Error("Baixe o vídeo antes de salvar. Depois, envie o arquivo ao GitHub.");
+      }
       const item = {
         id: selected || makeId(), name: form.get("name"), category: form.get("category"),
         price: Z.parseMoney(form.get("price")), sale: Z.parseMoney(form.get("sale")),
-        description: form.get("description"), image: chooseImage(form), visible: form.has("visible")
+        description: form.get("description"), image: chooseImage(form), video: Z.validateVideo(form.get("video")), visible: form.has("visible"),
+        stock: Z.stockValue(form.get("quantity")), showStock: form.has("showStock")
       };
       const index = next.products.findIndex(product => product.id === item.id);
-      if (index < 0) next.products.unshift(item);
-      else next.products[index] = item;
+      if (index >= 0) next.products.splice(index, 1);
+      next.products.splice(Number(form.get("position")) - 1, 0, item);
       Z.validate(next);
       const previous = selected;
       selected = item.id;
-      await save(next, "Peça salva na vitrine.");
-      if (!draft.products.some(product => product.id === item.id)) selected = previous;
+      if (!await save(next, "Peça salva.", item)) selected = previous;
     } catch (error) {
       status(error.message, true);
     }
   });
 
-  dialog.addEventListener("close", () => {
-    if (opener?.isConnected) opener.focus();
-    const url = new URL(location.href);
-    if (url.searchParams.has("painel") && url.protocol !== "file:") {
-      url.searchParams.delete("painel");
-      history.replaceState(null, "", url);
-    }
-  });
-
-  if (new URLSearchParams(location.search).get("painel") === "1") openPanel(document.querySelector("[data-admin-link]"));
+  start();
 })();
