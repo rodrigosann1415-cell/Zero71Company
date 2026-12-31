@@ -560,12 +560,9 @@
       const submit=$("button",form);
       submit.disabled=true;submit.textContent="Registrando…";
       try{
-        const local=dataSource.snapshot().mode==="local";
-        if(!local){
-          const r=await fetch("api/orders",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...JSON.parse(body),id:lastKey})});
-          if(!r.ok)throw Error((await r.json()).error);
-        }
-        restoredOrder=null;receipt={...q,body,phone,ref:local?"via WhatsApp":"#"+lastKey.slice(0,8),customer:name};
+        if(dataSource.snapshot().mode!=="online")throw Error("A loja está desconectada. Atualize e tente novamente.");
+        await Sheets71.call("create",{...JSON.parse(body),id:lastKey});
+        restoredOrder=null;receipt={...q,body,phone,ref:"#"+lastKey.slice(0,8),customer:name};
         lastBody=null;
         for(const line of q.rows){
           const e=bag.find(i=>i.id===line.id&&i.size===line.size&&i.color===line.color);

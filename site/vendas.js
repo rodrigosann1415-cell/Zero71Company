@@ -48,16 +48,10 @@ function render(){
 }
 async function load(method,body,path="orders"){
   try{
-    if(method){
-      const res=await fetch("api/"+path,{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-      if(!res.ok)throw Error((await res.json()).error);
-    }
-    const res=await fetch("api/orders",{cache:"no-store"});
-    const data=await res.json();
-    if(!res.ok)throw Error(data.error);
+    if(method)await Sheets71.call(method==="PATCH"?"confirm":"delete",body);
+    const data=await Sheets71.call("list");
     all=data.orders;
-    $("sync").hidden=!data.connected;
-    $("connection").textContent=data.connected?`Google Sheets · ${data.waiting} alterações a sincronizar`:"Google Sheets aguardando configuração. Os pedidos ficam salvos no site.";
+    $("connection").textContent="Google Sheets • Pedidos da loja";
     render();
   }catch(e){alert(e.message||"Não foi possível atualizar.")}
 }
@@ -84,4 +78,8 @@ $("orders").onsubmit=e=>{
     if(confirm(`Confirmar ${money(total)} em ${payment} e baixar o estoque?`))load("PATCH",{id,total,payment});
   }catch(e){alert(e.message)}
 };
-load();
+Sheets71.login("list").then(data=>{
+  all=data.orders;
+  $("connection").textContent="Google Sheets • Pedidos da loja";
+  render();
+}).catch(err=>$("info").textContent=err.message);

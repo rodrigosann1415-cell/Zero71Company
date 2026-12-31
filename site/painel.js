@@ -74,7 +74,7 @@
           <legend>Vídeo do produto (opcional)</legend>
           <label>Link do vídeo<input name="video" value="${esc(product.video || "")}" maxlength="700" placeholder="https://.../video.mp4"></label>
           <label>Selecionar arquivo de vídeo<input type="file" name="videoFile" accept=".mp4,.webm,video/mp4,video/webm"></label>
-          ${snapshot.mode === "local" ? '<p class="admin-note">No GitHub Pages, você também pode colocar o arquivo na pasta <code>site/assets/videos</code> e informar o caminho <code>assets/videos/nome.mp4</code>.</p>' : '<p class="admin-note">MP4 ou WebM de até 24 MB. O vídeo aparece junto às fotos no detalhe do produto.</p>'}
+          ${true ? '<p class="admin-note">No GitHub Pages, você também pode colocar o arquivo na pasta <code>site/assets/videos</code> e informar o caminho <code>assets/videos/nome.mp4</code>.</p>' : '<p class="admin-note">MP4 ou WebM de até 24 MB. O vídeo aparece junto às fotos no detalhe do produto.</p>'}
           <button type="button" class="button button-outline" data-download-video hidden>Baixar vídeo para publicar</button>
           <video class="admin-video-preview" controls playsinline preload="metadata" ${product.video ? `src="${esc(product.video)}"` : "hidden"} aria-label="Prévia do vídeo da peça"></video>
         </fieldset>
@@ -212,13 +212,6 @@
       return;
     }
     const local = snapshot.mode === "local";
-    if(!local)fetch("api/settings").then(r=>r.json()).then(data=>{
-      const f=body.querySelector('[data-editor="settings"]');
-      if(!f||data.error)return;
-      f.elements.email.value=data.email;
-      f.elements.endpoint.value=data.endpoint;
-      f.querySelector("button").disabled=false;
-    }).catch(()=>status("Não foi possível consultar o acesso.",true));
     const show = view === "products" ? productEditor(selectedItem()) : view === "combo" ? comboEditor() : view === "categories" ? categoryEditor() : storeEditor();
     document.querySelector("#admin-brand").textContent = draft.store.name;
     document.querySelector("#admin-brand-logo").src = draft.store.logo;
@@ -233,13 +226,6 @@
         <p class="admin-note">${local ? "No GitHub Pages, salve as alterações, baixe o catálogo e publique o arquivo na pasta site do repositório." : "As alterações salvas atualizam a vitrine online."}</p>
         ${local ? '<button class="button button-outline" type="button" data-export>Baixar catálogo salvo</button>' : ""}
       </div>
-      ${local?"":`<details><summary>Operação • Acesso do lojista e Google Sheets</summary>
-      <form class="admin-fields" data-editor="settings"><a href="vendas.html">Abrir painel de vendas ↗</a>
-      <label>E-mail do lojista<input type="email" name="email"></label>
-      <small>O lojista também precisa ter acesso ao site. Deixe vazio para revogar o acesso às vendas.</small>
-      <label>Aplicativo do Google Sheets<input type="url" name="endpoint" placeholder="https://script.google.com/macros/s/…/exec"></label>
-      <label>Chave de integração<input type="password" autocomplete="off" name="token" placeholder="Deixe em branco para manter a atual"></label>
-      <button class="button button-outline" disabled>Salvar acesso e integração</button></form></details>`}
       <div class="admin-tabs" aria-label="Seções do painel">
         ${tabs.map(([id, title]) => `<button class="filter" type="button" data-admin-tab="${id}" aria-pressed="${pressed(view === id)}">${title}</button>`).join("")}
       </div>
@@ -261,13 +247,6 @@
     busy = true;
     status("Salvando alterações…");
     try {
-      if (videoItem && pendingVideo && snapshot.mode === "online") {
-        status("Enviando o vídeo da peça…");
-        videoItem.video = await shop.uploadVideo(pendingVideo.file, pendingVideo.type);
-        const field = body.querySelector('[name="video"]');
-        if (field) field.value = videoItem.video;
-        clearVideo();
-      }
       snapshot = await shop.publish(next, snapshot.revision);
       draft = structuredClone(snapshot.catalog);
       if (!draft.products.some(item => item.id === selected)) selected = draft.products[0]?.id || "";
@@ -346,13 +325,10 @@
     pendingVideo = { file, type: `video/${ext}`, name: `video-${makeId().replace(/^peca-/, "")}.${ext}`, preview, downloaded: false };
     player.src = preview;
     player.hidden = false;
-    if (snapshot.mode === "local") {
+    {
       form.elements.video.value = `assets/videos/${pendingVideo.name}`;
       downloader.hidden = false;
       status("Baixe o vídeo para adicioná-lo à pasta site/assets/videos no GitHub.");
-    } else {
-      form.elements.video.value = "";
-      status("O vídeo será enviado ao salvar a peça.");
     }
   }
 
@@ -476,14 +452,6 @@
     const form = new FormData(event.target);
     const next = structuredClone(draft);
     try {
-      if(editor==="settings"){
-        const response=await fetch("api/settings",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.fromEntries(form))});
-        const result=await response.json();
-        if(!response.ok)throw Error(result.error);
-        event.target.elements.token.value="";
-        status("Acesso salvo. Confira a sincronização no painel de vendas.");
-        return;
-      }
       if (editor === "store") {
         next.store = storeFrom(form);
         await save(next, snapshot.mode === "online"
@@ -510,7 +478,7 @@
         await save(next, "Promoção atualizada.");
         return;
       }
-      if (pendingVideo && snapshot.mode === "local" && !pendingVideo.downloaded) {
+      if (pendingVideo && !pendingVideo.downloaded) {
         throw new Error("Baixe o vídeo antes de salvar. Depois, envie o arquivo ao GitHub.");
       }
       const item = {
