@@ -24,13 +24,18 @@
   }
 
   async function publicCatalog() {
+    if (!localFile) {
+      const response = await fetch(publishedFile, { cache: "no-cache", headers: { Accept: "application/json" } });
+      const legacyGitHub = response.status === 404 && location.hostname.endsWith(".github.io");
+      if (!legacyGitHub) {
+        if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) {
+          throw new Error("Não foi possível carregar o catálogo publicado.");
+        }
+        published = Z.validate(await response.json());
+      }
+    }
     mode = "local";
     adminAllowed = true;
-    if (localFile) return;
-    const response = await fetch(publishedFile, { cache: "no-cache", headers: { Accept: "application/json" } });
-    if (response.status === 404) return;
-    if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) throw new Error("Não foi possível carregar o catálogo publicado.");
-    published = Z.validate(await response.json());
   }
 
   async function refresh() {

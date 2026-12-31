@@ -8,10 +8,17 @@ import { env } from "node:process";
 const { default: worker } = await import("../dist/server/index.js");
 const db = new DatabaseSync(env.ZERO71_PREVIEW_DB || ":memory:");
 db.exec(readFileSync("drizzle/0000_catalogo.sql", "utf8"));
+db.exec(readFileSync("drizzle/0001_vendas.sql","utf8"));
 const DB = {
+  batch(list) {
+    db.exec("BEGIN");
+    try { const results=list.map(q=>q.all()); db.exec("COMMIT"); return results }
+    catch(e) { db.exec("ROLLBACK"); throw e }
+  },
   prepare(query) {
     const statement = db.prepare(query);
-    return { first: () => statement.get(), bind: (...values) => ({ first: () => statement.get(...values) }) };
+    const bind=(...v)=>({first:()=>statement.get(...v),all:()=>({results:statement.all(...v)}),run:()=>statement.run(...v)});
+    return {...bind(),bind};
   }
 };
 

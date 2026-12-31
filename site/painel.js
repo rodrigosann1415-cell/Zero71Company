@@ -48,6 +48,12 @@
         </div>
         <p class="admin-note">Deixe os dois valores vazios para exibir “Sob consulta”.</p>
         <div class="admin-columns">
+          <h3>Variações e fotos</h3>
+          <label>Cores separadas por vírgula<input name="colors" placeholder="Branco, Preto, Verde" value="${esc((product.colors||[]).join(", "))}"></label>
+          <label>Fotos extras (até 6)<input name="gallery" type="file" accept="image/jpeg,image/webp,image/png" multiple></label>
+          <div class="variants">${(product.gallery||[]).map((url,i)=>`<label><img alt="Foto ${i+1}" width="62" height="72" src="${esc(url)}"><input type="checkbox" name="removePic" value="${i}"><span>Remover</span></label>`).join("")}</div>
+          <p class="admin-note">Preencha a grade para substituir o estoque geral. Nela, campos vazios contam como zero. Limpe os quatro para voltar ao geral. As cores compartilham o estoque.</p>
+          <div class="admin-columns">${["P","M","G","GG"].map(k=>`<label>Estoque ${k}<input name="qty${k}" type="number" min="0" max="99999" value="${product.grade?.[k]??""}"></label>`).join("")}</div>
           <label>Quantidade em estoque<input name="quantity" type="number" value="${product.stock ?? ""}" min="0" max="99999" step="1" placeholder="Sem limite cadastrado"></label>
           <label>Posição na vitrine<input name="position" type="number" value="${position < 0 ? 1 : position + 1}" min="1" max="${Math.max(1, draft.products.length + (position < 0 ? 1 : 0))}" step="1"></label>
         </div>
@@ -84,6 +90,9 @@
   function comboEditor() {
     const combo = draft.combo;
     return `<form class="admin-fields" data-editor="combo">
+      <h3>Cupons de desconto</h3>
+      <label>Um código e percentual por linha<textarea name="coupons" placeholder="BEMVINDO 10">${esc((draft.coupons||[]).map(c=>c.code+" "+c.percent).join("\n"))}</textarea></label>
+      <p class="admin-note">O desconto incide sobre os valores conhecidos após o combo. Remova a linha para desativar. Os códigos são públicos.</p>
       <h3>Promoção em quantidade</h3>
       <label class="check-field"><input name="enabled" type="checkbox" ${combo.enabled ? "checked" : ""}> Ativar combo na vitrine</label>
       <div class="admin-columns">
@@ -203,6 +212,13 @@
       return;
     }
     const local = snapshot.mode === "local";
+    if(!local)fetch("api/settings").then(r=>r.json()).then(data=>{
+      const f=body.querySelector('[data-editor="settings"]');
+      if(!f||data.error)return;
+      f.elements.email.value=data.email;
+      f.elements.endpoint.value=data.endpoint;
+      f.querySelector("button").disabled=false;
+    }).catch(()=>status("Não foi possível consultar o acesso.",true));
     const show = view === "products" ? productEditor(selectedItem()) : view === "combo" ? comboEditor() : view === "categories" ? categoryEditor() : storeEditor();
     document.querySelector("#admin-brand").textContent = draft.store.name;
     document.querySelector("#admin-brand-logo").src = draft.store.logo;
@@ -217,6 +233,13 @@
         <p class="admin-note">${local ? "No GitHub Pages, salve as alterações, baixe o catálogo e publique o arquivo na pasta site do repositório." : "As alterações salvas atualizam a vitrine online."}</p>
         ${local ? '<button class="button button-outline" type="button" data-export>Baixar catálogo salvo</button>' : ""}
       </div>
+      ${local?"":`<details><summary>Operação • Acesso do lojista e Google Sheets</summary>
+      <form class="admin-fields" data-editor="settings"><a href="vendas.html">Abrir painel de vendas ↗</a>
+      <label>E-mail do lojista<input type="email" name="email"></label>
+      <small>O lojista também precisa ter acesso ao site. Deixe vazio para revogar o acesso às vendas.</small>
+      <label>Aplicativo do Google Sheets<input type="url" name="endpoint" placeholder="https://script.google.com/macros/s/…/exec"></label>
+      <label>Chave de integração<input type="password" autocomplete="off" name="token" placeholder="Deixe em branco para manter a atual"></label>
+      <button class="button button-outline" disabled>Salvar acesso e integração</button></form></details>`}
       <div class="admin-tabs" aria-label="Seções do painel">
         ${tabs.map(([id, title]) => `<button class="filter" type="button" data-admin-tab="${id}" aria-pressed="${pressed(view === id)}">${title}</button>`).join("")}
       </div>
@@ -453,9 +476,19 @@
     const form = new FormData(event.target);
     const next = structuredClone(draft);
     try {
+      if(editor==="settings"){
+        const response=await fetch("api/settings",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.fromEntries(form))});
+        const result=await response.json();
+        if(!response.ok)throw Error(result.error);
+        event.target.elements.token.value="";
+        status("Acesso salvo. Confira a sincronização no painel de vendas.");
+        return;
+      }
       if (editor === "store") {
         next.store = storeFrom(form);
-        await save(next, "Configurações da loja salvas.");
+        await save(next, snapshot.mode === "online"
+          ? "Configurações publicadas na vitrine."
+          : "Rascunho salvo. Baixe e publique o catálogo para atualizar a vitrine.");
         return;
       }
       if (editor === "category") {
@@ -466,6 +499,10 @@
         return;
       }
       if (editor === "combo") {
+        next.coupons=form.get("coupons").trim().split(/\n/).filter(Boolean).map(line=>{
+          const [code,n,...extra]=line.trim().toUpperCase().split(/\s+/);
+          return {code,percent:extra.length?0:Number(n)};
+        });
         next.combo = {
           enabled: form.has("enabled"), unit: Z.parseMoney(form.get("unit")), pair: Z.parseMoney(form.get("pair")),
           products: form.getAll("participant")
@@ -480,6 +517,9 @@
         id: selected || makeId(), name: form.get("name"), category: form.get("category"),
         price: Z.parseMoney(form.get("price")), sale: Z.parseMoney(form.get("sale")),
         description: form.get("description"), image: chooseImage(form), video: Z.validateVideo(form.get("video")), visible: form.has("visible"),
+        colors:form.get("colors").split(",").map(c=>c.trim()).filter(Boolean),
+        gallery:[...(selectedItem().gallery||[]).filter((_,i)=>!form.getAll("removePic").includes(String(i))),...await Promise.all(form.getAll("gallery").filter(f=>f.size).map(fileImage))],
+        grade:Object.fromEntries(["P","M","G","GG"].map(k=>[k,form.get("qty"+k)])),
         stock: Z.stockValue(form.get("quantity")), showStock: form.has("showStock")
       };
       const index = next.products.findIndex(product => product.id === item.id);

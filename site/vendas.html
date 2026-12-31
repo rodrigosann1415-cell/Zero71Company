@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>Vendas • Zero71 Company</title>
+<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="vendas.css">
+<script defer src="catalogo.js"></script><script defer src="vendas.js"></script></head>
+<body><main>
+<header><img src="assets/logo-zero71-hd.webp" width="74" height="74" alt=""><div><small>ZERO71 COMPANY</small><h1>Vendas e pedidos</h1></div><button id="refresh">Atualizar</button></header>
+<form id="filters">
+<label>Mês<input type="month" id="month"></label>
+<label>De<input type="date" id="from"></label><label>Até<input type="date" id="to"></label>
+<label>Situação<select id="state"><option value="">Todas</option><option>Pendente</option><option>Confirmado</option></select></label>
+<label>Pagamento<select id="payment"><option value="">Todos</option></select></label>
+<label>Cliente ou pedido<input type="search" id="search" placeholder="Nome, telefone ou nº"></label>
+<button type="reset">Todo o histórico</button></form>
+<p id="info" role="status">Buscando pedidos…</p>
+<section id="metrics"></section>
+<section id="graphs"></section>
+<header><h2>Pedidos</h2><button id="sync" hidden>Sincronizar Sheets</button></header>
+<p id="connection"></p>
+<div id="orders"></div>
+</main></body></html>

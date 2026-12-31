@@ -1,0 +1,3 @@
+CREATE TABLE IF NOT EXISTS pedidos (id TEXT PRIMARY KEY, payload TEXT NOT NULL, version INTEGER NOT NULL, synced INTEGER NOT NULL DEFAULT 0);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS preferencias (id INTEGER PRIMARY KEY, email TEXT NOT NULL, endpoint TEXT NOT NULL, token TEXT NOT NULL);

@@ -1,0 +1,21 @@
+ZERO71 COMPANY • ATIVAÇÃO
+
+Vitrine https://zero71-company-vitrine.wilddrive64.chatgpt.site/
+Manutenção /painel.html
+Vendas /vendas.html
+
+Acesso do lojista
+Em manutenção, abra Operação e informe o e-mail do lojista. Ele precisa entrar com esse mesmo e-mail e ter acesso à publicação na plataforma. Para revogar, apague o e-mail e salve. Preserve a variável ADMIN_EMAIL só para manutenção. Não publique esta pasta de integração no GitHub.
+
+Google Sheets
+1. Na conta que controla a planilha privada https://docs.google.com/spreadsheets/d/1UPu8PJC-Bx3n3IQ4l6yn0jf8FDoXIt8uHdXYiMaRPoo/edit abra Extensões > Apps Script. Cole Pedidos.gs, salve e execute configurar. Autorize e confira o fuso da planilha (Bahia).
+2. Nas configurações do projeto, copie o valor da propriedade CHAVE. Guarde em sigilo. Não envie pelo chat.
+3. Em Implantar > Nova implantação > Aplicativo da Web, execute como proprietário com acesso de qualquer pessoa para o servidor chamar. O script verifica a chave antes de trabalhar e só retorna o resultado da gravação. Mantenha a planilha privada. Copie o endereço terminado em /exec.
+4. Em manutenção > Operação, cole o endereço e a chave e salve. No painel de vendas, clique em Sincronizar Sheets. Teste com um pedido fictício, confira a linha, exclua pelo painel, atualize e confira a remoção dos dados pessoais da linha. O histórico de versões do Google pode reter valores anteriores.
+5. O banco operacional é o D1 do site. A sincronização envia do site para a planilha, em lotes de até 40 alterações por vez. Repita até zerar a fila. Novas alterações disparam envios automáticos. Se a comunicação falhar, use o botão novamente. Alterações manuais na planilha não voltam ao site. Mantenha o cabeçalho e as colunas de identificação e versão.
+
+Vendas
+Os pedidos entram antes do WhatsApp. Só confirme depois de receber. Em peças sob consulta, informe o valor total recebido, incluindo as peças com preço. A confirmação baixa o estoque e conta para o faturamento na data de pagamento registrada pelo painel. Só pendentes podem ser excluídos. Não remova produtos com pedidos em aberto. O ranking conta unidades pedidas, inclusive em pedidos pendentes. A grade divide as unidades por tamanho e todas as cores usam a mesma grade.
+
+Ambiente
+Node 24, npm run dev para prévia em memória com acesso administrativo simulado. Testes com node tests/vendas.mjs. Não exponha o servidor de prévia. A publicação completa requer o servidor, autenticação da plataforma, DB com as migrações de drizzle e BUCKET. GitHub Pages sozinho oferece apenas catálogo estático e envio por WhatsApp. O ZIP contém código e catálogo inicial, sem dados privados do banco hospedado.

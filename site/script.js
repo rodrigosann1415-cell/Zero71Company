@@ -12,10 +12,10 @@
   const filters = $("#filters");
   const live = $("#results-status");
   const dataSource = ZeroData;
-  const startedAt = performance.now();
-  let catalog = Z.seed;
+  const sizes = ["P", "M", "G", "GG"];
+  let catalog = Z.seed, receipt, lastKey, lastBody, sending=false;
   let toastTimer;
-  let checkoutLink = "";
+  let restoredOrder = null;
   let category = "";
   let displayedPanel = "";
   let activeProductId;
@@ -128,20 +128,30 @@
     setTheme(Z.readLocal(Z.keys.theme, store.theme), false);
   }
 
+  const intro = $("#brand-intro");
+  // Libera a vitrine mesmo se o catálogo ou a imagem demorarem demais.
+  intro.addEventListener("animationend", event => {
+    if (event.target === intro) intro.hidden = true;
+  });
+
   function runIntro() {
-    if (!catalog.store.intro || reducedMotion.matches || performance.now() - startedAt > 1700) return;
-    try { if (sessionStorage.getItem("zero71-intro-seen")) return; }
-    catch { /* A animação também funciona sem armazenamento. */ }
-    const intro = $("#brand-intro");
+    if (intro.hidden || !catalog.store.intro || reducedMotion.matches) {
+      intro.hidden = true;
+      return;
+    }
     const image = $("img", intro);
     const start = () => {
-      if (!image.naturalWidth || performance.now() - startedAt > 1700) return;
-      try { sessionStorage.setItem("zero71-intro-seen", "1"); } catch { /* Sessão sem armazenamento. */ }
-      intro.hidden = false;
-      setTimeout(() => { intro.hidden = true; }, 1520);
+      if (intro.hidden || !image.naturalWidth) {
+        intro.hidden = true;
+        return;
+      }
+      intro.classList.add("playing");
     };
     if (image.complete) start();
-    else image.addEventListener("load", start, { once: true });
+    else {
+      image.addEventListener("load", start, { once: true });
+      image.addEventListener("error", start, { once: true });
+    }
   }
 
   function showToast(name) {
@@ -274,24 +284,16 @@
     const atLimit = Z.stockRemaining(product, bag) <= 0;
     const video = product.video ? `<details class="product-video"><summary>${icon("play")} Vídeo da peça</summary>
       <video preload="none" controls playsinline poster="${Z.escape(product.image)}" src="${Z.escape(product.video)}" aria-label="Vídeo de ${Z.escape(product.name)}"></video></details>` : "";
-    return `${photo(product, 'class="dialog-photo"', false)}${video}${pricing(product)}${promo}${stockLabel(product)}
+    return `<button type="button" class="zoom" aria-label="Ampliar ou reduzir foto">${photo(product, 'class="dialog-photo"', false)}</button>
+      ${product.gallery?.length?`<div class="variants">${[product.image,...product.gallery].map(src=>`<button type="button" data-thumb="${Z.escape(src)}"><img src="${Z.escape(src)}" width="52" height="62" alt="Ver foto"></button>`).join("")}</div>`:""}${video}${pricing(product)}${promo}${stockLabel(product)}
       <p class="dialog-copy">${Z.escape(product.description)}</p>
       ${atLimit ? '<p class="dialog-copy">Esta peça está indisponível para adicionar à sacola.</p>' : `
       <form class="detail-form" data-add>
-        <label for="size">Tamanho desejado</label>
-        <input name="size" id="size" maxlength="35" required placeholder="Ex.: M, 42 ou Único">
+        <strong>Tamanho desejado</strong><div class="variants">${sizes.map(size=>`<label><input type="radio" required name="size" value="${size}" ${Z.stockRemaining(product,bag,size)<=0?"disabled":""}><span>${size}${product.grade&&product.showStock?" · "+product.grade[size]:""}</span></label>`).join("")}</div>
+        ${product.colors?.length?`<strong>Cor</strong><div class="variants">${product.colors.map(color=>`<label><input type="radio" required name="color" value="${Z.escape(color)}"><span>${Z.escape(color)}</span></label>`).join("")}</div>`:""}
         <button type="submit" class="button button-accent">${icon("bag")} Adicionar à sacola</button>
       </form>`}
       <button type="button" class="button button-outline" data-panel="bag">Ver sacola</button>`;
-  }
-
-  function productPhotoLink(product) {
-    if (product.image.startsWith("https://")) return product.image;
-    if (location.protocol !== "https:") return "";
-    if (!product.image.startsWith("data:")) return new URL(product.image, location.href).href;
-    const url = new URL("foto.html", location.href);
-    url.searchParams.set("item", product.id);
-    return url.href;
   }
 
   function totals(quote) {
@@ -300,75 +302,121 @@
       ${quote.unpricedQuantity ? '<p class="dialog-copy">Itens sob consulta ficam fora do subtotal.</p>' : ""}`;
   }
 
-  function orderDestination(quote) {
-    const phone = catalog.store.whatsapp;
-    const encoded = encodeURIComponent(Z.orderMessage(quote, catalog.store, productPhotoLink));
-    const long = encoded.length > 6200;
-    return { url: phone ? `https://wa.me/${phone}${long ? "" : `?text=${encoded}`}` : "", long };
-  }
-
   function renderBag() {
     const quote = Z.quote(bag, catalog);
     if (!quote.rows.length) return empty("Sua sacola está vazia. Adicione as peças que você quer consultar.");
     const rows = quote.rows.map(row => {
-      const line = bag.findIndex(item => item.id === row.id && item.size === row.size);
+      const line = bag.findIndex(item => item.id === row.id && item.size === row.size && item.color === row.color);
       const label = Z.escape(row.product.name);
       return `<div class="bag-row">
         ${photo(row.product)}
-        <div><strong>${label}</strong><small>${Z.escape(row.size || "Tamanho a confirmar")}</small><small>${row.unit === null ? "Sob consulta" : `${Z.value(row.unit)} por unidade`}</small></div>
+        <div><strong>${label}</strong><small>${sizes.includes(row.size)?Z.escape(row.size):`<select data-fix="${line}" aria-label="Escolher tamanho"><option value="">Escolha o tamanho</option>${sizes.map(k=>`<option ${Z.stockRemaining(row.product,bag,k)<=0?"disabled":""}>${k}</option>`).join("")}</select>`} ${Z.escape(row.color||"")}</small><small>${row.unit === null ? "Sob consulta" : `${Z.value(row.unit)} por unidade`}</small></div>
         <div class="quantity">
           <button class="icon-button" type="button" data-line="${line}" data-quantity="-1" aria-label="Diminuir quantidade de ${label}">${icon("minus")}</button><strong>${row.quantity}</strong>
-          <button class="icon-button" type="button" data-line="${line}" data-quantity="1" aria-label="Aumentar quantidade de ${label}" ${row.quantity >= 99 || Z.stockRemaining(row.product, bag) <= 0 ? "disabled" : ""}>${icon("plus")}</button>
+          <button class="icon-button" type="button" data-line="${line}" data-quantity="1" aria-label="Aumentar quantidade de ${label}" ${row.quantity >= 99 || Z.stockRemaining(row.product, bag,row.size) <= 0 ? "disabled" : ""}>${icon("plus")}</button>
         </div>
       </div>`;
     });
-    const canCheckout = !quote.stockConflicts.length;
-    const destination = canCheckout ? orderDestination(quote) : { url: "" };
-    const canSend = destination.url && !destination.long;
-    const action = canSend
-      ? `<a class="button button-accent checkout-primary" href="${Z.escape(destination.url)}" target="_blank" rel="noopener noreferrer" data-whatsapp-order>${icon("whatsapp")} Finalizar no WhatsApp</a>`
-      : `<button class="button button-accent" type="button" data-panel="checkout" ${canCheckout ? "" : "disabled"}>${icon("whatsapp")} Finalizar pedido</button>`;
+    const canCheckout = !quote.stockConflicts.length && quote.rows.every(row=>sizes.includes(row.size));
     return `${rows.join("")}<div class="bag-summary">
       ${totals(quote)}
-      ${!canCheckout ? '<p class="checkout-alert">A disponibilidade mudou. Ajuste os itens indicados antes de prosseguir.</p>' : ""}
+      ${!canCheckout ? '<p class="checkout-alert">Confira os tamanhos e o estoque. Para mudar de cor, retire a peça e adicione novamente.</p>' : ""}
       ${quote.stockConflicts.length ? `<p class="dialog-copy">${Z.escape([...new Set(quote.stockConflicts.map(row => row.product.name))].join(", "))}</p>` : ""}
-      ${action}
-      ${canSend ? '<button class="button button-outline" type="button" data-panel="checkout">Revisar pedido</button>' : ""}
+      <button class="button button-accent" type="button" data-panel="checkout" ${canCheckout ? "" : "disabled"}>Continuar para identificação</button>
     </div>`;
   }
 
   function renderCheckout() {
     const quote = Z.quote(bag, catalog);
-    const store = catalog.store;
     if (!quote.rows.length || quote.stockConflicts.length) return empty("Revise os itens da sacola antes de prosseguir.");
-    const message = Z.orderMessage(quote, store, productPhotoLink);
-    const { url: whatsapp, long } = orderDestination(quote);
-    const button = whatsapp
-      ? `<a class="button button-accent checkout-primary" href="${Z.escape(whatsapp)}" target="_blank" rel="noopener noreferrer" ${long ? "" : "data-whatsapp-order"}>${icon("whatsapp")} Abrir pedido no WhatsApp</a>`
-      : (store.instagram ? `<a class="button button-accent" href="${Z.escape(store.instagram)}" target="_blank" rel="noopener">${icon("instagram")} Consultar pelo Instagram</a>` : "");
-    const operation = !whatsapp ? "WhatsApp indisponível no momento. Você pode copiar a lista de peças."
-      : long ? "O pedido ficou longo. Copie a mensagem e cole na conversa do WhatsApp."
-        : "Seu pedido será aberto no WhatsApp da loja para você revisar e enviar.";
     const summary = quote.rows.map(row => `<li>${photo(row.product, "", false)}
-      <div><strong>${Z.escape(row.product.name)}</strong><small>${row.quantity} × ${Z.escape(row.size || "Tamanho a confirmar")}</small></div>
+      <div><strong>${Z.escape(row.product.name)}</strong><small>${row.quantity} × ${Z.escape([row.size,row.color].filter(Boolean).join(" · ") || "Tamanho a confirmar")}</small></div>
       <b>${row.unit === null ? "Sob consulta" : Z.value(row.unit * row.quantity)}</b></li>`).join("");
     return `<ul class="checkout-list">${summary}</ul><div class="bag-summary checkout-summary">
-       ${totals(quote)}<p class="dialog-copy">${operation}</p>
-       ${button}
-       <button class="button button-outline" type="button" data-copy>Copiar pedido</button>
-       <textarea id="order-message" aria-label="Pedido" readonly rows="7" hidden>${Z.escape(message)}</textarea>
+       <form data-order class="admin-fields">
+        <label>Nome<input name="name" autocomplete="name" required minlength="2" maxlength="80"></label>
+        <label>WhatsApp com DDD<input name="phone" type="tel" autocomplete="tel-national" required placeholder="(71) 99999-9999"></label>
+        <label>Cupom de desconto (opcional)<input name="coupon" maxlength="24"></label>
+        <div data-total>${totals(quote)}</div>
+        <small>Usamos seus dados para registrar e atender o pedido. A loja confirma o pagamento depois.</small>
+        <button class="button button-accent" type="submit">Finalizar compra</button></form>
        <button class="button button-outline" type="button" data-panel="bag">Voltar à sacola</button>
     </div>`;
   }
 
-  function renderThanks() {
+  function renderThanks(quote) {
+    if (!quote.rows.length || quote.stockConflicts.length) return renderBag();
     const store = catalog.store;
+    const message = `Pedido ${quote.ref} • ${quote.customer}\n\n` + Z.orderMessage(quote, store);
+    const encoded = encodeURIComponent(message);
+    const long = encoded.length > 6200;
+    const short = `Olá! Meu pedido é ${quote.ref}. Sou ${quote.customer}. Podem confirmar a disponibilidade e o pagamento?`;
+    const url = `https://wa.me/${store.whatsapp}?text=${long ? encodeURIComponent(short) : encoded}`;
+    const contact = store.whatsapp
+      ? `<a class="button button-accent checkout-primary" href="${Z.escape(url)}" target="_blank" rel="noopener noreferrer" data-open-order>${icon("whatsapp")} Abrir WhatsApp</a>`
+      : `<button class="button button-accent" type="button" disabled>${icon("whatsapp")} Abrir WhatsApp</button>`;
     return `<div class="thanks-mark"><img src="${Z.escape(store.logo)}" alt="Logo de ${Z.escape(store.name)}" width="150" height="150" ${store.logo === Z.defaults.logo ? "data-default-logo" : ""}></div>
-      <div class="thanks-copy"><h3>${Z.escape(store.thanksTitle)}</h3><p class="dialog-copy">${Z.escape(store.thanksText)}</p></div>
+      <div class="thanks-copy"><small>Pedido ${quote.ref}</small><h3>${Z.escape(store.thanksTitle)}</h3><p class="dialog-copy">${Z.escape(store.thanksText)}</p></div>
       <div class="thanks-actions">
-        ${checkoutLink ? `<a class="button button-accent checkout-primary" href="${Z.escape(checkoutLink)}" target="_blank" rel="noopener noreferrer">${icon("whatsapp")} Voltar ao WhatsApp</a>` : ""}
+        ${!store.whatsapp ? '<p class="dialog-copy">WhatsApp da loja indisponível.</p>' : ""}
+        ${contact}
+        <button class="button button-outline" type="button" data-panel="bag">Voltar à sacola</button>
         <button class="button button-outline" type="button" data-close-order>Continuar comprando</button>
       </div>`;
+  }
+
+  // Monta uma única imagem, na mesma ordem dos itens da mensagem.
+  async function preparePhoto(quote) {
+    const open = $("[data-open-order]", content);
+    if (!open || !navigator.clipboard?.write || !window.ClipboardItem) return;
+    const canvas = document.createElement("canvas");
+    const columns = Math.min(2, quote.rows.length);
+    const rows = Math.ceil(quote.rows.length / columns);
+    const width = Math.min(640, Math.floor(8000 / (rows * 1.4)));
+    const height = Math.floor(width * 1.4);
+    canvas.width = columns * width;
+    canvas.height = rows * height;
+    const ctx = canvas.getContext("2d");
+    try {
+      if (!ctx || width < 100) throw new Error();
+      ctx.fillStyle = "#101513";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      for (const [index, item] of quote.rows.entries()) {
+        if (!open.isConnected) return;
+        const image = new Image();
+        image.crossOrigin = "anonymous";
+        image.src = item.product.image;
+        let timeout;
+        try {
+          await Promise.race([
+            image.decode(),
+            new Promise((_, reject) => { timeout = setTimeout(reject, 5000); })
+          ]);
+        } finally {
+          clearTimeout(timeout);
+        }
+        const x = index % columns * width;
+        const y = Math.floor(index / columns) * height;
+        const scale = Math.min(width * .96 / image.naturalWidth, height * .81 / image.naturalHeight);
+        const w = image.naturalWidth * scale;
+        const h = image.naturalHeight * scale;
+        ctx.drawImage(image, x + (width - w) / 2, y + (height * .84 - h) / 2, w, h);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `bold ${width * .045}px sans-serif`;
+        ctx.fillText(`${index + 1}. ${item.product.name}`, x + width * .04, y + height * .89, width * .92);
+        ctx.fillStyle = "#dbf64f";
+        ctx.fillText(`Tam. ${item.size || "a confirmar"}  •  Qtd. ${item.quantity}`, x + width * .04, y + height * .96, width * .92);
+      }
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error();
+      if (!open.isConnected) return;
+      open.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+          if (open.isConnected) feedback("Foto copiada. Cole na conversa após enviar a mensagem.");
+        } catch { /* A mensagem de texto continua disponível. */ }
+      });
+    } catch { /* Fotos externas podem não permitir a cópia. */ }
   }
 
   function renderPanel() {
@@ -380,7 +428,8 @@
     if (displayedPanel === "favorites") body = `<div class="product-grid">${cards(visible().filter(product => favorites.has(product.id)), "Toque no coração de uma peça para salvar aqui.")}</div>`;
     if (displayedPanel === "bag") body = renderBag();
     if (displayedPanel === "checkout") body = renderCheckout();
-    if (displayedPanel === "thanks") body = renderThanks();
+    const order = displayedPanel === "thanks" ? receipt : null;
+    if (order) body = renderThanks(order);
     if (displayedPanel === "product") {
       const product = getProduct(activeProductId);
       title = product?.name || "Peça indisponível";
@@ -388,6 +437,17 @@
     }
     $("#dialog-title").textContent = title || "";
     content.innerHTML = `${body}<p data-feedback role="status" class="dialog-feedback"></p>`;
+    if (order) preparePhoto(order);
+    if (displayedPanel === "checkout" && restoredOrder) {
+      const form = $("[data-order]",content);
+      if (form) {
+        form.elements.name.value = restoredOrder.customer;
+        form.elements.phone.value = restoredOrder.phone;
+        form.elements.coupon.value = restoredOrder.code;
+        checkoutQuote(form);
+      }
+    }
+    if (displayedPanel === "bag" && restoredOrder) feedback("Pedido já registrado. Alterações geram um novo pedido.");
     content.scrollTop = 0;
     if (displayedPanel === "search") renderSearch("");
   }
@@ -427,20 +487,18 @@
     const action = event.target.closest("button, a");
     if (!action) return;
     const data = action.dataset;
+    if(action.matches(".zoom"))action.classList.toggle("large");
+    if(data.thumb) $(".dialog-photo",content).src=data.thumb;
     if (data.themeToggle !== undefined) setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
     if (data.catalog !== undefined) switchCategory(data.catalog, false, true);
     if (data.filter !== undefined) switchCategory(data.filter);
+    if (data.panel === "bag" && displayedPanel === "thanks" && receipt) {
+      restoredOrder = receipt;
+      bag = receipt.rows.map(({product, unit, combo, ...line}) => line);
+      saveBag();
+    }
     if (data.panel) openPanel(data.panel, action);
     if (data.closeOrder !== undefined) dialog.close();
-    if (data.whatsappOrder !== undefined) {
-      if (Z.quote(bag, catalog).stockConflicts.length) {
-        event.preventDefault();
-        openPanel("bag", action);
-        return;
-      }
-      checkoutLink = action.href;
-      setTimeout(() => { if (dialog.open && ["bag", "checkout"].includes(displayedPanel)) openPanel("thanks", action); }, 0);
-    }
     if (data.product) {
       activeProductId = data.product;
       openPanel("product", action);
@@ -466,7 +524,7 @@
       if (!item) return;
       const delta = Number(data.quantity);
       const related = getProduct(item.id);
-      if (delta > 0 && (!related || Z.stockRemaining(related, bag) <= 0 || item.quantity >= 99)) return;
+      if (delta > 0 && (!related || Z.stockRemaining(related, bag,item.size) <= 0 || item.quantity >= 99)) return;
       item.quantity += delta;
       bag = bag.filter(entry => entry.quantity > 0);
       saveBag();
@@ -475,39 +533,87 @@
         button.dataset.line === data.line && button.dataset.quantity === data.quantity && !button.disabled);
       (replacement || $("[data-quantity]", content) || $("button", dialog)).focus();
     }
-    if (data.copy !== undefined) {
-      const box = $("#order-message", content);
-      try {
-        await navigator.clipboard.writeText(box.value);
-        if (box.isConnected) feedback("Mensagem copiada.");
-      } catch {
-        if (!box.isConnected) return;
-        box.hidden = false;
-        box.focus();
-        box.select();
-        feedback("Selecione e copie o texto da mensagem.");
-      }
-    }
   });
 
-  dialog.addEventListener("submit", event => {
+  function checkoutQuote(form){
+    const code=form.elements.coupon.value.trim().toUpperCase();
+    const q=Z.quote(bag,catalog,code);
+    const valid=!code || catalog.coupons?.some(c=>c.code===code);
+    $("[data-total]",form).innerHTML=(!valid?"Cupom inválido":q.rebate?"Desconto de "+Z.value(q.rebate):"")+totals(q);
+    return valid?q:null;
+  }
+  dialog.addEventListener("submit", async event => {
+    if(event.target.matches("[data-order]")){
+      event.preventDefault();
+      if(sending)return;
+      const form=event.target,q=checkoutQuote(form);
+      if(!q || q.stockConflicts.length || !q.rows.length)return feedback("Confira a sacola e o cupom.");
+      const name=form.elements.name.value.trim(),phone=form.elements.phone.value.replace(/\D/g,"").replace(/^55(?=\d{10,11}$)/,"");
+      if(name.length<2 || !/^\d{10,11}$/.test(phone))return feedback("Informe nome e telefone com DDD.");
+      const body=JSON.stringify({name,phone,items:q.rows.map(({product,unit,combo,...line})=>line),total:q.total,code:q.code});
+      if(restoredOrder?.body===body){
+        receipt=restoredOrder;restoredOrder=null;
+        bag=[];saveBag();openPanel("thanks",trigger);return;
+      }
+      if(lastBody!==body){lastKey=crypto.randomUUID();lastBody=body}
+      sending=true;
+      const submit=$("button",form);
+      submit.disabled=true;submit.textContent="Registrando…";
+      try{
+        const local=dataSource.snapshot().mode==="local";
+        if(!local){
+          const r=await fetch("api/orders",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...JSON.parse(body),id:lastKey})});
+          if(!r.ok)throw Error((await r.json()).error);
+        }
+        restoredOrder=null;receipt={...q,body,phone,ref:local?"via WhatsApp":"#"+lastKey.slice(0,8),customer:name};
+        lastBody=null;
+        for(const line of q.rows){
+          const e=bag.find(i=>i.id===line.id&&i.size===line.size&&i.color===line.color);
+          if(e)e.quantity-=line.quantity;
+        }
+        bag=bag.filter(i=>i.quantity>0);saveBag();openPanel("thanks",trigger);
+      }catch(e){feedback(e.message||"Falha ao registrar. Tente novamente.")}
+      finally{sending=false;submit.disabled=false;submit.textContent="Finalizar compra"}
+      return;
+    }
     if (!event.target.matches("[data-add]")) return;
     event.preventDefault();
     const product = getProduct(activeProductId);
     if (!product) return;
     if (Z.stockRemaining(product, bag) <= 0) return feedback("A disponibilidade desta peça mudou.");
-    const size = String(new FormData(event.target).get("size") || "").trim().replace(/\s+/g, " ");
-    if (!size) return feedback("Informe o tamanho desejado.");
-    const match = bag.find(item => item.id === activeProductId && Z.normalize(item.size) === Z.normalize(size));
+    const size = new FormData(event.target).get("size");
+    if (!sizes.includes(size)) return feedback("Selecione o tamanho desejado.");
+    const color=new FormData(event.target).get("color")||"";
+    if(Z.stockRemaining(product,bag,size)<=0)return feedback("Tamanho esgotado.");
+    const match = bag.find(item => (item.color||"")===color && item.id === activeProductId && Z.normalize(item.size) === Z.normalize(size));
     if (match?.quantity >= 99) return feedback("O limite é de 99 unidades para esta peça.");
     if (match) match.quantity++;
-    else bag.push({ id: activeProductId, size, quantity: 1 });
+    else bag.push({ id: activeProductId, size, color, quantity: 1 });
     saveBag();
+    const img=$(".dialog-photo",content),dest=$('.bottom-nav [data-panel="bag"]');
+    if(img&&dest&&!reducedMotion.matches){
+      const a=img.getBoundingClientRect(),b=dest.getBoundingClientRect(),fly=img.cloneNode();
+      fly.className="";fly.style.cssText=`position:fixed;left:${a.left+a.width/2-32}px;top:${a.top+a.height/2-32}px;width:64px;height:64px;border-radius:16px;object-fit:cover;z-index:99999;pointer-events:none`;
+      document.body.append(fly);
+      fly.animate([{},{transform:`translate(${b.left+b.width/2-a.left-a.width/2}px,${b.top-a.top-a.height/2}px) scale(.18)`,opacity:.2}],{duration:560,easing:"ease-in"}).onfinish=()=>fly.remove();
+    }
     dialog.close();
     showToast(product.name);
   });
 
+  dialog.addEventListener("change",event=>{
+    const i=event.target.dataset.fix;
+    if(i===undefined || !sizes.includes(event.target.value))return;
+    const item=bag[Number(i)];
+    const other=bag.find(e=>e!==item && e.id===item.id && e.size===event.target.value && (e.color||"")===(item.color||""));
+    if(other){
+      if(other.quantity+item.quantity>99)return feedback("Reduza a quantidade.");
+      other.quantity+=item.quantity;bag.splice(Number(i),1);
+    }else item.size=event.target.value;
+    saveBag();renderPanel();
+  });
   dialog.addEventListener("input", event => {
+    if(event.target.name==="coupon")checkoutQuote(event.target.form);
     if (event.target.id === "search-input") renderSearch(event.target.value);
   });
 
@@ -559,7 +665,7 @@
       const current = await dataSource.refresh();
       if (current.revision !== previous) {
         applyCatalog(current.catalog);
-        if (dialog.open && ["bag", "checkout"].includes(displayedPanel)) renderPanel();
+        if (dialog.open && ["bag", "checkout", "thanks"].includes(displayedPanel)) renderPanel();
       }
     }
   });
@@ -568,6 +674,6 @@
   dataSource.ready.then(({ catalog: loaded }) => {
     applyCatalog(loaded);
     runIntro();
-    if (dialog.open && ["bag", "checkout"].includes(displayedPanel)) renderPanel();
+    if (dialog.open && ["bag", "checkout", "thanks"].includes(displayedPanel)) renderPanel();
   });
 })();

@@ -52,7 +52,7 @@ async function catalogResponse(request, env, url) {
       const products = allowed ? stored.products : stored.products.filter(product => product.visible);
       const visibleIds = new Set(products.map(product => product.id));
       return json({
-        catalog: { store: stored.store || Zero71.defaults, products, combo: { ...stored.combo, products: stored.combo.products.filter(id => visibleIds.has(id)) } },
+        catalog: { coupons: stored.coupons||[], store: stored.store || Zero71.defaults, products, combo: { ...stored.combo, products: stored.combo.products.filter(id => visibleIds.has(id)) } },
         revision: row?.revision || 0,
         canManage: allowed
       });
@@ -192,9 +192,101 @@ function serveFile(request, pathname) {
   return new Response(request.method === "HEAD" ? null : Uint8Array.from(atob(file.data), character => character.charCodeAt(0)), { headers });
 }
 
+async function settings(env){
+  return await env.DB.prepare("SELECT * FROM preferencias WHERE id=1").first() || {email:"",endpoint:"",token:""};
+}
+async function seller(req,env){
+  if(canManage(req,env)) return true;
+  const email=req.headers.get("oai-authenticated-user-email")?.trim().toLowerCase();
+  return !!(email && req.headers.get("oai-authenticated-user-id") && email===(await settings(env)).email);
+}
+async function syncSheets(env,cfg){
+  if(!cfg.endpoint) return false;
+  const {results}=await env.DB.prepare("SELECT * FROM pedidos WHERE synced<version LIMIT 40").all();
+  if(!results.length) return true;
+  const response=await fetch(cfg.endpoint,{method:"POST",body:JSON.stringify({token:cfg.token,orders:results.map(r=>({...JSON.parse(r.payload),version:r.version}))}),signal:AbortSignal.timeout(20000)});
+  if(!response.ok || (await response.json()).ok!==true) return false;
+  await env.DB.batch(results.map(r=>env.DB.prepare("UPDATE pedidos SET synced=? WHERE id=? AND version=?").bind(r.version,r.id,r.version)));
+  return true;
+}
+async function sales(req,env,url,ctx){
+  const db=env.DB, method=req.method, path=url.pathname;
+  const admin=canManage(req,env);
+  const create=path==="/api/orders" && method==="POST";
+  if(!create && !(await seller(req,env))) return json({error:"Acesso restrito."},403);
+  if(method!=="GET" && (req.headers.get("origin")!==url.origin || req.headers.get("content-type")!=="application/json")) return json({error:"Origem inválida."},403);
+  const cfg=await settings(env);
+  if(path==="/api/settings"){
+    if(!admin) return json({error:"Apenas manutenção."},403);
+    if(method==="GET")return json({email:cfg.email,endpoint:cfg.endpoint});
+    if(method!=="PUT")return json({},405);
+    const {email,endpoint,token}=await readRequest(req);
+    if(email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return json({error:"Confira o e-mail."},400);
+    if(endpoint && (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(endpoint)||!(token || (cfg.endpoint===endpoint && cfg.token)) || (token && token.length<32)))return json({error:"Informe o endereço /exec e a chave de pelo menos 32 caracteres."},400);
+    await db.prepare("INSERT OR REPLACE INTO preferencias VALUES(1,?,?,?)").bind(email.trim().toLowerCase(),endpoint,endpoint?token||cfg.token:"").run();
+    if(endpoint!==cfg.endpoint)await db.prepare("UPDATE pedidos SET synced=0").run();
+    return json({ok:true});
+  }
+  if(path==="/api/sync"){
+    if(method!=="POST")return json({},405);
+    if(!await syncSheets(env,cfg))return json({error:"Verifique a integração do Google Sheets na manutenção."},400);
+    return json({ok:true});
+  }
+  if(method==="GET"){
+    const {results}=await db.prepare("SELECT payload,version,synced FROM pedidos ORDER BY rowid DESC").all();
+    return json({orders:results.map(r=>JSON.parse(r.payload)).filter(o=>!o.deleted),connected:!!cfg.endpoint,waiting:results.filter(r=>r.synced<r.version).length});
+  }
+  if(!["POST","PATCH","DELETE"].includes(method))return json({},405);
+  const b=await readRequest(req);
+  if(typeof b.id!=="string"||!/^[a-f0-9-]{36}$/.test(b.id))return json({error:"Identificação inválida."},400);
+  const row=await db.prepare("SELECT * FROM catalog_state WHERE id=1").first();
+  const catalog=Zero71.validate(row?JSON.parse(row.payload):Zero71.seed);
+  const conflict=()=>json({error:"Pedido ou estoque alterado. Atualize e confira os dados."},409);
+  if(create){
+    if(typeof b.phone!=="string"||typeof b.name!=="string"||b.name.trim().length<2||b.name.length>80||!/^\d{10,11}$/.test(b.phone)||!Array.isArray(b.items)||!b.items.length||b.items.length>100)return json({error:"Confira seu nome, DDD, telefone e peças."},400);
+    const items=b.items.map(({id,size,color="",quantity})=>({id,size,color,quantity}));
+    if(items.some(i=>!["P","M","G","GG"].includes(i.size)||typeof i.color!=="string"||!Number.isInteger(i.quantity)||i.quantity<1||i.quantity>99))return conflict();
+    if(b.code && !catalog.coupons.some(c=>c.code===b.code))return json({error:"Cupom inválido."},400);
+    const q=Zero71.quote(items,catalog,b.code);
+    if(q.rows.length!==items.length||q.stockConflicts.length||q.total!==b.total)return conflict();
+    const order={id:b.id,name:b.name.trim(),phone:String(b.phone),created:Date.now(),code:b.code||"",discount:q.discount+q.rebate,total:q.total,consult:q.unpricedQuantity,
+      items:q.rows.map(({product,combo,...i})=>({...i,name:product.name}))};
+    const inserted=await db.prepare("INSERT INTO pedidos(id,payload,version) VALUES(?,?,1) ON CONFLICT(id) DO NOTHING RETURNING id").bind(b.id,JSON.stringify(order)).first();
+    if(!inserted){
+      const old=JSON.parse((await db.prepare("SELECT payload FROM pedidos WHERE id=?").bind(b.id).first()).payload);
+      if(JSON.stringify({...old,created:order.created})!==JSON.stringify(order))return conflict();
+    }
+  }else{
+    const prior=await db.prepare("SELECT * FROM pedidos WHERE id=?").bind(b.id).first();
+    if(!prior||prior.version!==1)return conflict();
+    const o=JSON.parse(prior.payload);
+    if(method==="DELETE"){
+      if(!await db.prepare("UPDATE pedidos SET payload=?,version=2 WHERE id=? AND version=1 RETURNING id").bind(JSON.stringify({id:b.id,deleted:true}),b.id).first())return conflict();
+    }else{
+      if(!["Pix","Débito","Crédito","Dinheiro"].includes(b.payment)||!Number.isSafeInteger(b.total)||b.total<=0||b.total>999999999||(!o.consult&&o.total!==b.total)||b.total<o.total)return json({error:"Confira o valor final e o pagamento."},400);
+      for(const i of o.items){
+        const p=catalog.products.find(p=>p.id===i.id);
+        if(!p||Zero71.stockRemaining(p,[],i.size)<i.quantity)return conflict();
+        if(p.grade)p.grade[i.size]-=i.quantity;
+        if(p.stock!==null)p.stock-=i.quantity;
+      }
+      const stamp=crypto.randomUUID();
+      Object.assign(o,{payment:b.payment,total:b.total,paid:Date.now(),stamp});
+      const changes=await db.batch([
+        db.prepare("UPDATE pedidos SET payload=?,version=2 WHERE id=? AND version=1 AND COALESCE((SELECT revision FROM catalog_state WHERE id=1),0)=? RETURNING id").bind(JSON.stringify(o),b.id,row?.revision||0),
+        db.prepare("INSERT INTO catalog_state(id,revision,payload) SELECT 1,?,? WHERE EXISTS(SELECT 1 FROM pedidos WHERE id=? AND json_extract(payload,'$.stamp')=?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,payload=excluded.payload").bind((row?.revision||0)+1,JSON.stringify(catalog),b.id,stamp)
+      ]);
+      if(!changes[0].results.length)return conflict();
+    }
+  }
+  if(cfg.endpoint)ctx?.waitUntil(syncSheets(env,cfg).catch(()=>false));
+  return json({ok:true,id:b.id});
+}
 export default {
-  fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if(["/api/orders","/api/settings","/api/sync"].includes(url.pathname))return sales(request,env,url,ctx).catch(()=>json({error:"Operação indisponível. Atualize e tente novamente."},503));
+    if(["/vendas.html","/vendas.js"].includes(url.pathname)&&!await seller(request,env))return new Response("Acesso restrito.",{status:403});
     if (url.pathname === "/api/catalog") return catalogResponse(request, env, url);
     if (url.pathname === "/api/videos") return uploadVideo(request, env, url);
     if (url.pathname.startsWith("/api/videos/")) return serveVideo(request, env, url.pathname.slice("/api/videos/".length));

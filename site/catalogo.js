@@ -20,7 +20,7 @@
     name: "Zero71 Company",
     instagram: "https://www.instagram.com/zero71companyy_/",
     whatsapp: "",
-    logo: "assets/logo-zero71.webp",
+    logo: "assets/logo-zero71-hd.webp",
     intro: true,
     theme: "dark",
     accent: "#daf64c",
@@ -111,6 +111,7 @@
   function validateImage(input) {
     if (typeof input !== "string" || input.length > 210000) throw new Error("A imagem é grande demais. Escolha uma foto menor.");
     const text = input.trim();
+    if (text === "assets/logo-zero71.webp") return defaults.logo;
     if (text === defaults.logo || photos.some(photo => photo.path === text)) return text;
     if (/^data:image\/(?:png|webp|jpeg);base64,[a-zA-Z0-9+/=]+$/.test(text)) return text;
     try {
@@ -203,10 +204,16 @@
       const price = number(item.price, true);
       const sale = number(item.sale, true);
       if (sale !== null && (price === null || sale >= price)) throw new Error("O preço promocional deve ser menor que o preço normal.");
+      const counts = ["P","M","G","GG"].map(k=>stockValue(item.grade?.[k]));
+      const grade = counts.some(x=>x!==null) ? Object.fromEntries(["P","M","G","GG"].map((k,i)=>[k,counts[i]??0])) : null;
+      const colors = [...new Set((item.colors||[]).map(c=>textField(c,32)))];
+      const gallery = (item.gallery||[]).map(url=>validateImage(url));
+      if(colors.length>20 || gallery.length>6) throw Error("Use até 20 cores e 6 fotos extras.");
       return {
+        grade, colors, gallery,
         id: item.id, name: textField(item.name, 75), category: textField(item.category, 32),
         description: textField(item.description, 450, false), image: validateImage(item.image), video: validateVideo(item.video),
-        visible: item.visible === true, price, sale, stock: stockValue(item.stock), showStock: item.showStock === true
+        visible: item.visible === true, price, sale, stock: grade ? counts.reduce((a,b)=>a+b,0) : stockValue(item.stock), showStock: item.showStock === true
       };
     });
     const source = catalog.combo;
@@ -217,7 +224,12 @@
       if (!combo.products.some(id => products.find(item => item.id === id && item.visible))) throw new Error("Selecione ao menos uma peça visível para o combo.");
       if (products.some(item => included.includes(item.id) && item.sale !== null)) throw new Error("Use a oferta individual ou o combo em cada peça.");
     }
-    const result = { store: validateStore(catalog.store), products, combo };
+    const coupons = (catalog.coupons||[]).map(({code,percent})=>{
+      if(!/^[A-Z0-9_-]{2,24}$/.test(code)||!Number.isInteger(percent)||percent<1||percent>99) throw Error("Cupom inválido. Use NOME 10 para 10%.");
+      return {code,percent};
+    });
+    if(new Set(coupons.map(c=>c.code)).size!==coupons.length) throw Error("Cupom repetido.");
+    const result = { coupons, store: validateStore(catalog.store), products, combo };
     if (JSON.stringify(result).length > 740000) throw new Error("O catálogo ultrapassou o limite de imagens enviadas. Use fotos menores ou links HTTPS.");
     return result;
   }
@@ -231,12 +243,13 @@
     return product.sale ?? product.price;
   }
 
-  function stockRemaining(product, entries) {
+  function stockRemaining(product, entries, size) {
+    if(product.grade && size) return (product.grade[size]??0)-entries.reduce((a,e)=>a+(e.id===product.id && e.size===size?e.quantity:0),0);
     if (product.stock == null) return Infinity;
     return product.stock - entries.reduce((sum, entry) => sum + (entry.id === product.id ? entry.quantity : 0), 0);
   }
 
-  function quote(entries, catalog) {
+  function quote(entries, catalog, code="") {
     let knownSubtotal = 0;
     let comboQuantity = 0;
     let unpricedQuantity = 0;
@@ -253,24 +266,34 @@
     }
     const pairs = Math.floor(comboQuantity / 2);
     const discount = pairs ? pairs * (2 * catalog.combo.unit - catalog.combo.pair) : 0;
-    const stockConflicts = rows.filter(row => stockRemaining(row.product, rows) < 0);
-    return { rows, pairs, discount, total: knownSubtotal - discount, unpricedQuantity, stockConflicts };
+    const stockConflicts = rows.filter(row => stockRemaining(row.product, rows,row.size) < 0 || (row.product.colors?.length ? !row.product.colors.includes(row.color) : !!row.color));
+    const coupon = code && catalog.coupons?.find(c=>c.code===code);
+    const rebate = Math.round((knownSubtotal-discount)*(coupon?.percent||0)/100);
+    return { code, rebate, rows, pairs, discount, total: knownSubtotal - discount - rebate, unpricedQuantity, stockConflicts };
   }
 
-  function orderMessage(summary, store, photoLink) {
-    const lines = summary.rows.map(row => {
-      const link = photoLink(row.product);
+  function orderMessage(summary, store) {
+    const items = summary.rows.map((row, index) => {
+      const price = row.unit === null ? "Valor sob consulta"
+        : row.quantity === 1 ? value(row.unit)
+        : `${row.quantity} × ${value(row.unit)} = ${value(row.quantity * row.unit)}`;
       return [
-        `• ${row.quantity} × ${row.product.name}`,
-        `  Tamanho: ${row.size || "A confirmar"}`,
-        `  Valor: ${row.unit === null ? "Sob consulta" : `${value(row.unit)} un. | ${value(row.unit * row.quantity)} na linha`}`,
-        link ? `  Foto: ${link}` : ""
-      ].filter(Boolean).join("\n");
+        `*${index + 1}. ${row.product.name}*`,
+        `Tamanho: ${row.size || "A confirmar"}${row.color?" • Cor: "+row.color:""} • Quantidade: ${row.quantity}`,
+        price
+      ].join("\n");
     });
-    if (summary.discount) lines.push(`Desconto do combo: − ${value(summary.discount)}`);
-    if (summary.total) lines.push(`${summary.unpricedQuantity ? "Subtotal dos itens com preço" : "Total dos produtos"}: ${value(summary.total)}`);
-    if (summary.unpricedQuantity) lines.push("Há itens com valor sob consulta.");
-    return [`Olá, ${store.name}! Gostaria de enviar meu pedido:`, ...lines, "Podem confirmar a disponibilidade e combinar a entrega e o pagamento?"].join("\n");
+    const totals = [];
+    if (summary.discount) totals.push(`Desconto do combo: − ${value(summary.discount)}`);
+    if(summary.rebate) totals.push("Cupom "+summary.code+": − "+value(summary.rebate));
+    if (summary.total) totals.push(`*${summary.unpricedQuantity ? "Subtotal" : "Total"}: ${value(summary.total)}*`);
+    if (summary.unpricedQuantity) totals.push("Valor das peças sob consulta a confirmar.");
+    return [
+      `Olá, ${store.name}! Gostaria de fazer este pedido:`,
+      ...items,
+      totals.join("\n"),
+      "Podem confirmar a disponibilidade e as opções de pagamento e entrega?"
+    ].filter(Boolean).join("\n\n");
   }
 
   const assetAttributes = 'width="690" height="1000" decoding="async"';

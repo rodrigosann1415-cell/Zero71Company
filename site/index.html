@@ -6,14 +6,16 @@
   <meta name="theme-color" content="#0e1012">
   <meta name="description" content="Explore camisetas, polos e kits da Zero71 Company. Veja as ofertas e monte sua sacola para consultar a loja.">
   <title>Zero71 Company</title>
-  <link rel="icon" type="image/webp" href="assets/logo-zero71.webp">
-  <script src="catalogo.js"></script>
+  <link rel="icon" type="image/webp" href="assets/logo-zero71-hd.webp">
+  <style>html { background: #090e0d; }</style>
+  <link rel="preload" as="image" href="assets/logo-zero71-hd.webp">
+  <script src="catalogo.js" defer></script>
   <link rel="stylesheet" href="style.css">
   <script src="loja-api.js" defer></script>
   <script src="script.js" defer></script>
 </head>
 <body>
-  <svg class="svg-definitions xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <svg class="svg-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-7h6v7"/></symbol>
     <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="14" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="3.5" y="14" width="6.5" height="6.5" rx="1"/><rect x="14" y="14" width="6.5" height="6.5" rx="1"/></symbol>
     <symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.7 5.8a5.3 5.3 0 0 0-7.5 0L12 7l-1.2-1.2a5.3 5.3 0 0 0-7.5 7.5L12 22l8.7-8.7a5.3 5.3 0 0 0 0-7.5Z"/></symbol>
@@ -30,15 +32,20 @@
     <symbol id="i-instagram" viewBox="0 0 24 24"><path d="M4 8a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V8"/><circle cx="12" cy="12" r="3"/><path d="M16.5 7.5v.01"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="m9 6 9 6-9 6z"/></symbol>
   </svg>
-  <div class="brand-intro" id="brand-intro" aria-hidden="true" hidden>
-    <img src="assets/logo-zero71.webp" alt="" width="150" height="150" data-store-logo data-default-logo>
+  <div class="brand-intro" id="brand-intro" aria-hidden="true">
+    <div class="intro-lockup">
+      <div class="intro-logo">
+        <img src="assets/logo-zero71-hd.webp" alt="" width="150" height="150" data-store-logo data-default-logo>
+      </div>
+      <div class="intro-window"><span class="intro-name">Zero71Company</span></div>
+    </div>
   </div>
   <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
   <div id="inicio"></div>
   <header class="site-header">
     <div class="header-shell wrap glass">
       <a class="wordmark" href="#inicio" aria-label="Zero71 Company, início" data-brand-link>
-        <img src="assets/logo-zero71.webp" alt="" width="150" height="150" data-store-logo>
+        <img src="assets/logo-zero71-hd.webp" alt="" width="150" height="150" data-store-logo>
         <span><strong data-brand-primary>ZERO71</strong><small data-brand-secondary>COMPANY</small></span>
       </a>
       <nav class="desktop-nav" aria-label="Navegação principal">
@@ -109,7 +116,7 @@
   </main>
   <footer class="site-footer wrap glass">
     <a class="wordmark" href="#inicio" aria-label="Zero71 Company, início" data-brand-link>
-      <img src="assets/logo-zero71.webp" alt="" width="150" height="150" data-store-logo><span><strong data-brand-primary>ZERO71</strong><small data-brand-secondary>COMPANY</small></span>
+      <img src="assets/logo-zero71-hd.webp" alt="" width="150" height="150" data-store-logo><span><strong data-brand-primary>ZERO71</strong><small data-brand-secondary>COMPANY</small></span>
     </a>
     <p id="store-footer">Confirme tamanhos e condições com a loja.</p>
     <div class="footer-links">
