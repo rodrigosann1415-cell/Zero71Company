@@ -530,3 +530,52 @@ label { font-weight: 700; }
 :root[data-theme="light"] .wordmark [data-default-logo],
 :root[data-theme="light"] #admin-brand-logo[src$="logo-zero71-hd.webp"]{filter:brightness(.18)}
 .thanks-actions .button:disabled{opacity:.6;cursor:not-allowed}
+
+/* Vitrine Zero71 */
+.shipping-strip {
+  position: relative;
+  overflow: hidden;
+  background: #dbf64f;
+  color: #101510;
+  font-size: .78rem;
+  font-weight: 700;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  margin-bottom: .62rem;
+}
+.shipping-track {
+  --step: max(21rem, 7vw);
+  display: flex;
+  width: max-content;
+  animation: shipping-scroll 5s linear infinite;
+}
+.shipping-track span {
+  width: var(--step);
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  min-height: 2.15rem;
+  white-space: nowrap;
+}
+.shipping-track span::before { content: "✦"; font-size: 1rem; }
+@keyframes shipping-scroll { to { transform: translateX(calc(-1 * var(--step))); } }
+@media (prefers-reduced-motion: reduce) {
+  .shipping-track { animation: none; width: 100%; justify-content: center; }
+  .shipping-track span { white-space: normal; text-align: center; }
+  .shipping-track span::before, .shipping-track span + span { display: none; }
+}
+@media (min-width: 901px) {
+  .site-header { top: 0; padding: 0; }
+  .header-shell.wrap, #conteudo.wrap, .site-footer.wrap { width: 100%; border-radius: 0; }
+  .header-shell.wrap, .site-footer.wrap { padding-inline: 3vw; }
+  .shipping-strip { margin: 0; }
+  #conteudo > .hero {
+    border: 0;
+    border-radius: 0;
+    min-height: max(32rem, calc(100svh - 6.5rem));
+    padding: 3rem 6vw;
+  }
+  #conteudo > .hero h1 { font-size: clamp(5rem, min(11vw, 17svh), 14rem); }
+  #conteudo > section:not(.hero) { margin-inline: 3vw; }
+  #products { grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(13rem, 21vw, 22rem)), 1fr)); }
+}

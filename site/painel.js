@@ -33,6 +33,8 @@
     return `<div class="admin-layout">
       <aside class="admin-sidebar" aria-label="Peças cadastradas">
         <button class="button button-outline" type="button" data-new>${icon("plus")} Nova peça</button>
+        <input type="search" id="findPiece" placeholder="Buscar peça ou categoria" aria-label="Buscar peça ou categoria">
+        <select id="stockFilter" aria-label="Filtrar estoque"><option value="">Todas as peças</option><option value="low">Estoque baixo (1 a 3)</option><option value="none">Esgotadas</option><option value="hidden">Ocultas</option></select>
         <div class="admin-list">${list || '<p class="empty-state">Nenhuma peça cadastrada.</p>'}</div>
       </aside>
       <form class="admin-fields" data-editor="product">
@@ -205,6 +207,7 @@
   }
 
   function render(message = "") {
+    dirty=false;
     uploads.clear();
     clearVideo();
     if (!snapshot.adminAllowed) {
@@ -278,16 +281,32 @@
     try {
       bitmap = await createImageBitmap(file);
       const canvas = document.createElement("canvas");
-      const ratio = Math.min(1, 650 / Math.max(bitmap.width, bitmap.height));
+      const ctx=canvas.getContext("2d");
+      for(const side of [2048,1800,1600,1440,1280,1080,900,768,640,512]){
+      const ratio = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
       canvas.width = Math.max(1, Math.round(bitmap.width * ratio));
       canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
-      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      return canvas.toDataURL("image/webp", .77);
+      ctx.imageSmoothingQuality="high";ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      for(const quality of [.94,.90,.86,.82]){
+        let out=canvas.toDataURL("image/webp",quality);
+        if(out.startsWith("data:image/png")&&file.type!=="image/png")out=canvas.toDataURL("image/jpeg",quality);
+        if(out.length<=209900)return out;
+      }
+      }
+      throw Error("Imagem muito detalhada.");
     } catch {
       throw new Error("O navegador não conseguiu abrir essa foto.");
     } finally {
       bitmap?.close();
     }
+  }
+
+  async function galleryImages(form){
+    const images=[];
+    const files=form.getAll("gallery").filter(f=>f.size);
+    if(files.length>6)throw Error("Escolha até seis imagens.");
+    for(const file of files)images.push(await fileImage(file));
+    return images;
   }
 
   function clearVideo() {
@@ -335,6 +354,7 @@
   body.addEventListener("click", event => {
     const action = event.target.closest("button");
     if (!action || busy) return;
+    if(dirty&&action.matches("[data-admin-tab],[data-admin-product],[data-new]")&&!confirm("Descartar as alterações não salvas?"))return;
     if (action.hasAttribute("data-download-video") && pendingVideo) {
       const link = document.createElement("a");
       link.href = pendingVideo.preview;
@@ -416,7 +436,8 @@
         uploads.set(key, processed);
         url.value = "";
         options.value = "";
-        status("Imagem pronta para salvar.");
+        const img=new Image();img.src=processed;await img.decode();
+        status("Foto da vitrine • "+img.naturalWidth+" × "+img.naturalHeight+" px • "+Math.round(processed.length*.75/1024)+" KB após otimização.");
       } catch (error) {
         if (!editor.isConnected) return;
         uploads.delete(key);
@@ -486,7 +507,7 @@
         price: Z.parseMoney(form.get("price")), sale: Z.parseMoney(form.get("sale")),
         description: form.get("description"), image: chooseImage(form), video: Z.validateVideo(form.get("video")), visible: form.has("visible"),
         colors:form.get("colors").split(",").map(c=>c.trim()).filter(Boolean),
-        gallery:[...(selectedItem().gallery||[]).filter((_,i)=>!form.getAll("removePic").includes(String(i))),...await Promise.all(form.getAll("gallery").filter(f=>f.size).map(fileImage))],
+        gallery:[...(selectedItem().gallery||[]).filter((_,i)=>!form.getAll("removePic").includes(String(i))),...await galleryImages(form)],
         grade:Object.fromEntries(["P","M","G","GG"].map(k=>[k,form.get("qty"+k)])),
         stock: Z.stockValue(form.get("quantity")), showStock: form.has("showStock")
       };
@@ -502,5 +523,21 @@
     }
   });
 
+  let dirty=false;
+  body.addEventListener("input",e=>{
+    if(e.target.closest("form"))dirty=true;
+    if(!e.target.matches("#findPiece,#stockFilter"))return;
+    const term=Z.normalize(body.querySelector("#findPiece").value);
+    const type=body.querySelector("#stockFilter").value;
+    body.querySelectorAll("[data-admin-product]").forEach((btn,i)=>{
+      const item=draft.products[i];
+      btn.hidden=!Z.normalize(item.name+" "+item.category).includes(term)||
+        (type==="low"&&!(item.stock>0&&item.stock<=3))||(type==="none"&&item.stock!==0)||(type==="hidden"&&item.visible);
+    });
+  });
+  window.addEventListener("revision71",()=>{
+    if(dirty||busy)status("O estoque mudou. Recarregue antes de salvar para evitar conflitos.",true);
+    else start();
+  });
   start();
 })();

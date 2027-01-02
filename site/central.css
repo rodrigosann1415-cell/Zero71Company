@@ -1,0 +1,75 @@
+body.admin-page{background:radial-gradient(ellipse at 10% 0%,#202b22,transparent 38rem),#0e1012;padding:1.25rem 0 5rem}
+.admin-page .wrap{width:min(94%,1560px)}
+#access,#viewer{margin:auto;width:min(94%,420px);max-height:92dvh;padding:26px;border:1px solid var(--line);border-radius:22px;background:#181d1e;color:var(--ink)}
+dialog::backdrop{background:#080a0bec;backdrop-filter:blur(8px)}
+#access h2,#sales h2,#sales h3{font:700 2.25rem/1.06 var(--heading)}
+#access img{margin:auto}
+#access label{color:var(--muted)}
+#err,#feedback{color:#ffbc96}
+#nav,#toolbar,#sales .split,#sales .actions,#sales summary,#filters,#metrics,#graphs{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#nav{margin-block:20px;border-bottom:1px solid var(--line);gap:4px}
+#nav button{font-weight:bold;padding:14px 20px;border-bottom:3px solid transparent;color:var(--muted)}
+#nav button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:#daff500a}
+#sales h2{margin-right:auto}
+#sales h3{font-size:1.48rem;margin-bottom:16px}
+#sales button,#sales .actions a,#download{padding:11px 16px;background:#293032;border-radius:10px;font-weight:bold;text-align:center}
+#sales button:hover,#sales .primary{color:#151a04;background:var(--accent)}
+#sales button:disabled{opacity:.55}
+#sales label{display:grid;min-width:0;gap:6px;font-size:14px;color:var(--muted)}
+#sales input,#sales select,#access input,#access select{width:100%;min-width:0;padding:10px;border:1px solid var(--line);background:#111516;border-radius:10px;color:var(--ink);min-height:46px;font-size:16px}
+#sales p{margin:14px 0;font-size:14px;color:var(--muted)}
+#sales #feedback{color:#ffcf9a}
+#filters{align-items:end}
+#filters label{flex:1 1 140px}
+#metrics,#graphs{align-items:stretch;margin:18px 0 26px}
+#sales article,#sales details,#filters{background:#181d1e;border:1px solid var(--line);padding:20px;border-radius:18px;min-width:0;overflow-wrap:anywhere}
+#metrics article{flex:1 1 156px}
+#metrics article b,summary b,#bill strong{display:block;font:700 clamp(24px,2.6vw,36px)/1.2 var(--heading);margin-top:10px}
+#metrics article:first-child{background:var(--accent);color:#141b08}
+#graphs article{flex:1 1 280px;max-height:30rem;overflow:auto}
+#sales .split{font-size:14px;margin:10px 0;justify-content:space-between}
+meter{width:100%;height:12px;display:block;accent-color:var(--accent)}
+meter::-webkit-meter-optimum-value{background:var(--accent)}
+#sales details{margin-bottom:10px}
+#sales summary{cursor:pointer}
+#sales summary b{font-size:24px;margin:0 0 0 auto}
+#sales summary span{flex:1;min-width:145px}
+#sales summary em{font:700 13px var(--body);color:#ffce89}
+#sales summary .paid,#bill strong,#sales small{color:var(--accent)}
+#sales summary span small{display:block;color:var(--muted)}
+#sales .actions{align-items:end;margin-top:16px}
+#sales .remove{color:var(--error)}
+#clients{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:14px}
+#newOrder{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);align-items:start;gap:20px}
+#newOrder h3:not(:first-child){margin-top:24px}
+.fields{display:flex;gap:10px;flex-wrap:wrap}
+.fields label{flex:1 1 90px}
+.line{background:#111516;padding:16px;border-radius:14px;margin-bottom:14px}
+.line .fields{margin-top:12px}
+.upload{padding:16px;border:1px dashed #84927b;border-radius:14px}
+#preview{max-height:280px;object-fit:contain;margin:14px auto}
+#viewer{width:min(94%,980px)}
+#large{margin:18px auto 0;max-height:72dvh;object-fit:contain}
+#submitOrder{width:100%}
+.admin-console .admin-status{position:sticky;bottom:8px;background:#191f20;padding:10px;border-radius:10px;z-index:2}
+.admin-console .admin-status:empty{display:none}
+.admin-page .admin-thumb{width:6rem;height:7rem;object-fit:contain}
+.admin-tabs button[aria-pressed=true]{background:var(--accent);color:#121512}
+@media(max-width:850px){
+#newOrder,.admin-layout{grid-template-columns:minmax(0,1fr)}
+#sales article,#sales details,#filters{padding:14px}
+#nav button{padding:10px;font-size:14px}
+#sales summary{gap:8px}
+#sales summary span{flex-basis:100%}
+#metrics article{flex:1 1 42%}
+#toolbar h2{flex-basis:100%}
+.admin-page .admin-top h1{font-size:1.65rem}
+.admin-top{flex-wrap:wrap}
+.admin-page .admin-image-field{flex-wrap:wrap}
+.admin-page .admin-image-field label{flex-basis:100%}
+#sales input[type=file]{max-width:100%;font-size:13px}
+}
+.admin-sidebar input,.admin-sidebar select{width:100%;padding:12px;background:#131718;color:var(--ink);border-radius:10px;border:1px solid var(--line);font:inherit}
+.admin-fields,.admin-columns>*{min-width:0}
+#access form button{width:100%}
+@media(max-width:480px){.admin-page .admin-columns{grid-template-columns:minmax(0,1fr)}.admin-metrics span{overflow-wrap:anywhere}.admin-page .admin-body{padding:10px}.admin-top img{width:42px;height:42px}#filters label{min-width:0;flex-basis:45%}}

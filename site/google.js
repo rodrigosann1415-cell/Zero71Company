@@ -24,5 +24,5 @@
       };
     });
   }
-  window.Sheets71={call,login};
+  window.Sheets71={call,login,setKey:value=>{key=value}};
 })();
